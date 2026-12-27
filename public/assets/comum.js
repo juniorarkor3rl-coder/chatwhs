@@ -139,6 +139,11 @@ function validateFlow(f) {
   });
   const a = f.appearance || {};
   if (a.theme && !['glass','light','dark','auto'].includes(a.theme)) erros.push('Tema inválido');
+  if (f.avatarUrl && !/^https:\/\//.test(f.avatarUrl) &&
+      !/^data:image\/(jpeg|png|webp);base64,/.test(f.avatarUrl))
+    erros.push('Foto de perfil precisa ser link https ou foto enviada pelo editor');
+  if (f.avatarUrl && f.avatarUrl.length > 200000)
+    erros.push('Foto de perfil grande demais; envie de novo pela aba Aparência');
   return erros;
 }
 

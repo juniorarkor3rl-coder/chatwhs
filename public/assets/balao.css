@@ -80,7 +80,6 @@ dialog::backdrop{background:#000a}
 dialog button{width:100%;margin:5px 0;text-align:left}
 .eventRow{border-bottom:1px solid #222d34;padding:8px 0;font-size:13px}
 .eventRow span{color:#8696a0}
-</style>
 
 /* temas da conversa */
 .phone[data-theme=light]{color:#111b21}
@@ -89,10 +88,34 @@ dialog button{width:100%;margin:5px 0;text-align:left}
 .phone[data-theme=light] #composer{background:#f0f2f5}
 .phone[data-theme=light] #composer input{background:#fff;color:#111b21}
 .phone[data-theme=light] .actionBtn{background:#fff}
-.phone[data-theme=glass] .feed{background:linear-gradient(160deg,var(--bg),#00000055)}
-.phone[data-theme=glass] .bubble,.phone[data-theme=glass] .testimonial,.phone[data-theme=glass] .timerCard,.phone[data-theme=glass] .progressCard{backdrop-filter:blur(8px);background:color-mix(in srgb,var(--bubble-bot) 72%,transparent)}
-.phone[data-theme=glass] .bubble.mine{background:color-mix(in srgb,var(--bubble-user) 78%,transparent)}
-.phone[data-theme=glass] .chatHead{background:#00000033;backdrop-filter:blur(8px)}
+.phone[data-theme=light] .bubble,.phone[data-theme=light] .testimonial,.phone[data-theme=light] .timerCard,.phone[data-theme=light] .progressCard{color:#111b21}
+.phone[data-theme=light] .testimonial .author{color:#667781}
+.phone[data-theme=light] .track{background:#00000022}
+
+/* glass transparente: fundo colorido atrás + vidro fosco de verdade
+   (balões, cabeçalho e composer translúcidos com desfoque do fundo) */
+.phone[data-theme=glass]{color:#f2f7f5;background:
+  radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--button) 60%,transparent),transparent 55%),
+  radial-gradient(120% 100% at 100% 100%,color-mix(in srgb,var(--bubble-user) 85%,transparent),transparent 60%),
+  linear-gradient(160deg,color-mix(in srgb,var(--bg) 45%,#14506b),color-mix(in srgb,var(--bg) 85%,#000))}
+.phone[data-theme=glass] .feed{background:transparent;background-image:radial-gradient(#ffffff14 1px,transparent 1px);background-size:22px 22px}
+.phone[data-theme=glass] .bubble,.phone[data-theme=glass] .testimonial,.phone[data-theme=glass] .timerCard,.phone[data-theme=glass] .progressCard,.phone[data-theme=glass] .actionBtn{
+  background:color-mix(in srgb,var(--bubble-bot) 46%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);
+  border:1px solid #ffffff30;box-shadow:0 4px 18px #0006}
+.phone[data-theme=glass] .bubble.mine{background:color-mix(in srgb,var(--bubble-user) 58%,transparent)}
+.phone[data-theme=glass] .actionBtn{color:color-mix(in srgb,var(--button) 55%,#fff)}
+.phone[data-theme=glass] .chatHead{background:color-mix(in srgb,var(--bubble-bot) 40%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);
+  border-bottom:1px solid #ffffff26}
+.phone[data-theme=glass] .status{color:#cfe3dc}
+.phone[data-theme=glass] #composer{background:color-mix(in srgb,var(--bubble-bot) 40%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5)}
+.phone[data-theme=glass] #composer input{background:#ffffff2b;color:#fff}
+.phone[data-theme=glass] #composer input::placeholder{color:#d7e6e0}
+.phone[data-theme=glass] .album .cell{background:transparent}
+.phone[data-theme=glass] .track{background:#ffffff38}
+.avatarPreview{width:64px;height:64px;border:2px solid #2a3942}
 .actionBtn{color:var(--button)}
 .checkout .dados input{margin:6px 0;background:#fff;color:#1c2b33;border-color:#d9e2e8}
 .checkout button.primary{background:var(--button);border-color:var(--button);color:#fff}

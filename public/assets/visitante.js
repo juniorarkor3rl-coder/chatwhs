@@ -28,7 +28,8 @@
   const flow = result.data;
   document.title = flow.botName || result.name;
   $('#botName').textContent = flow.botName || result.name;
-  if (flow.avatarUrl) $('#avatar').style.backgroundImage = `url("${flow.avatarUrl}")`;
+  if (flow.avatarUrl) $('#avatar').style.backgroundImage =
+    `url("${flow.avatarUrl.replaceAll('"', '%22')}")`;
   applyAppearance($('#phone'), flow.appearance);
 
   const conversation = createConversation({

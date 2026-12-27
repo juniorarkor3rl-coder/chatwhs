@@ -141,6 +141,29 @@ $('#importFile').onchange = async e => {
   e.target.value = '';
 };
 
+/* Foto de perfil enviada do aparelho: recorta quadrada e reduz para
+   no máximo 256px, guardada leve no próprio fluxo (data URL pequena). */
+async function processarFotoPerfil(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, erro) => {
+      const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = url;
+    });
+    for (const [lado, qualidade] of [[256, 0.85], [192, 0.8], [160, 0.75]]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = lado;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#202c33'; ctx.fillRect(0, 0, lado, lado);
+      const corte = Math.min(img.naturalWidth, img.naturalHeight);
+      ctx.drawImage(img, (img.naturalWidth - corte) / 2, (img.naturalHeight - corte) / 2,
+        corte, corte, 0, 0, lado, lado);
+      const dataUrl = canvas.toDataURL('image/jpeg', qualidade);
+      if (dataUrl.length <= 180000) return dataUrl;
+    }
+    throw new Error('foto grande demais');
+  } finally { URL.revokeObjectURL(url); }
+}
+
 /* ---------- editor de etapas ---------- */
 function stepEditor(step, i) {
   const common = `<div class="row">
@@ -253,17 +276,53 @@ function renderTab() {
   }
   if (tab === 'look') {
     const a = flow.appearance;
-    box.innerHTML = `<label>Tema</label><select id="theme">
-        ${['glass','light','dark','auto'].map(t => `<option ${a.theme === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    const temas = [['glass','Vidro transparente (glass)'],['light','Claro'],['dark','Escuro'],['auto','Automático (segue o aparelho)']];
+    box.innerHTML = `<label>Tema da conversa</label><select id="theme" data-look>
+        ${temas.map(([v, rotulo]) => `<option value="${v}" ${a.theme === v ? 'selected' : ''}>${rotulo}</option>`).join('')}</select>
       <div class="row">
-        <div>${field('Fundo', a.bg, 'id="bg" type="color"')}</div>
-        <div>${field('Balão do bot', a.bubbleBot, 'id="bubbleBot" type="color"')}</div>
-        <div>${field('Balão do lead', a.bubbleUser, 'id="bubbleUser" type="color"')}</div>
-        <div>${field('Botões', a.button, 'id="button" type="color"')}</div>
-      </div><p class="small">Tema e cores valem para a conversa do visitante.</p>`;
-    box.querySelectorAll('select,input').forEach(el => el.oninput = () => {
+        <div>${field('Fundo', a.bg, 'id="bg" type="color" data-look')}</div>
+        <div>${field('Balão do bot', a.bubbleBot, 'id="bubbleBot" type="color" data-look')}</div>
+        <div>${field('Balão do lead', a.bubbleUser, 'id="bubbleUser" type="color" data-look')}</div>
+        <div>${field('Botões', a.button, 'id="button" type="color" data-look')}</div>
+      </div><p class="small">Tema e cores valem para a prévia, o Testar e a conversa do visitante. No vidro transparente, as cores viram o tom do vidro.</p>
+      <label>Foto de perfil do chat</label>
+      <div class="row">
+        <div class="avatar avatarPreview noflex" id="avatarPreview"></div>
+        <div>
+          <button type="button" id="btnAvatarUpload">📷 Enviar foto</button>
+          <button type="button" id="btnAvatarRemove">Remover foto</button>
+          <input type="file" id="avatarFile" accept="image/*" hidden>
+        </div>
+      </div>
+      ${field('...ou cole o link da foto (https)', /^data:/.test(flow.avatarUrl || '') ? '' : flow.avatarUrl,
+        'id="avatarUrlInput" placeholder="https://..."')}
+      <p class="small">A foto aparece na prévia na hora. Salve o projeto para valer no link do visitante.</p>`;
+    box.querySelectorAll('[data-look]').forEach(el => el.oninput = () => {
       flow.appearance[el.id] = el.value; markUnsaved(); applyAppearance($('#phone'), flow.appearance);
     });
+    const pintarAvatar = () => {
+      $('#avatarPreview').style.backgroundImage = flow.avatarUrl
+        ? `url("${flow.avatarUrl.replaceAll('"', '%22')}")` : '';
+      syncHead();
+    };
+    pintarAvatar();
+    $('#btnAvatarUpload').onclick = () => $('#avatarFile').click();
+    $('#avatarFile').onchange = async e => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      try {
+        flow.avatarUrl = await processarFotoPerfil(file);
+        $('#avatarUrlInput').value = '';
+        markUnsaved(); pintarAvatar();
+      } catch { alert('Não consegui ler essa foto. Tente uma imagem JPG ou PNG.'); }
+    };
+    $('#btnAvatarRemove').onclick = () => {
+      flow.avatarUrl = ''; $('#avatarUrlInput').value = '';
+      markUnsaved(); pintarAvatar();
+    };
+    $('#avatarUrlInput').oninput = e => {
+      flow.avatarUrl = e.target.value.trim(); markUnsaved(); pintarAvatar();
+    };
   }
   if (tab === 'settings') {
     box.innerHTML =
@@ -273,7 +332,7 @@ function renderTab() {
         Publicado (link do visitante funciona)</label>` +
       (slug ? `<p class="small">Link do visitante: <b>${location.origin}/f/${esc(slug)}</b></p>` : '') +
       field('Nome do chatbot', flow.botName, 'id="botNameInput"') +
-      field('Foto de perfil (link https)', flow.avatarUrl, 'id="avatarUrl"') +
+      '<p class="small">Foto de perfil: aba <b>Aparência</b> (enviar foto ou colar link).</p>' +
       area('Boas-vindas (cada linha vira um balão)', flow.welcome, 'id="welcome"') +
       area('Resposta padrão ao visitante', flow.defaultReply, 'id="defaultReply"');
     box.querySelectorAll('input,textarea').forEach(el => el.oninput = () => {
@@ -315,7 +374,8 @@ function markUnsaved() { $('#projectLabel').textContent = `${flow.projectName} �
 function syncHead() {
   $('#projectLabel').textContent = `${flow.projectName}${slug ? ' · /f/' + slug : ''} · ${published ? 'publicado' : 'rascunho'}`;
   $('#botName').textContent = flow.botName;
-  $('#avatar').style.backgroundImage = flow.avatarUrl ? `url("${flow.avatarUrl}")` : '';
+  $('#avatar').style.backgroundImage = flow.avatarUrl
+    ? `url("${flow.avatarUrl.replaceAll('"', '%22')}")` : '';
 }
 const previewConv = createConversation({
   feedEl: $('#feed'), statusEl: $('#status'), realCheckout: false,
