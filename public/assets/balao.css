@@ -48,7 +48,10 @@ input[type=range]{padding:0;accent-color:#00a884}
 .testimonial .author{color:#8696a0;font-size:13px;padding:0 6px 6px}
 .stars{color:#ffb627;letter-spacing:2px}
 .actionBtn{display:block;width:min(340px,92%);margin:7px 0;background:#202c33;color:#53bdeb;border:none;border-radius:12px;padding:13px;font-weight:700}
-.timerCard{background:var(--bubble-bot);border-radius:14px;padding:14px;margin:7px 0;width:min(340px,92%)}
+.timerCard,.progressCard{background:var(--bubble-bot);border-radius:14px;padding:14px;margin:7px 0;width:min(340px,92%)}
+.progressText{line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.progressCard .fill{transition:none;background:var(--button)}
+.progressPct{text-align:right;font-size:12px;opacity:.75;margin-top:6px;font-variant-numeric:tabular-nums}
 .timerCard output{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
 .track{height:9px;background:#ffffff22;border-radius:99px;margin-top:10px;overflow:hidden}
 .fill{height:100%;background:#00a884;border-radius:99px;transition:width .3s linear}
@@ -87,7 +90,7 @@ dialog button{width:100%;margin:5px 0;text-align:left}
 .phone[data-theme=light] #composer input{background:#fff;color:#111b21}
 .phone[data-theme=light] .actionBtn{background:#fff}
 .phone[data-theme=glass] .feed{background:linear-gradient(160deg,var(--bg),#00000055)}
-.phone[data-theme=glass] .bubble,.phone[data-theme=glass] .testimonial,.phone[data-theme=glass] .timerCard{backdrop-filter:blur(8px);background:color-mix(in srgb,var(--bubble-bot) 72%,transparent)}
+.phone[data-theme=glass] .bubble,.phone[data-theme=glass] .testimonial,.phone[data-theme=glass] .timerCard,.phone[data-theme=glass] .progressCard{backdrop-filter:blur(8px);background:color-mix(in srgb,var(--bubble-bot) 72%,transparent)}
 .phone[data-theme=glass] .bubble.mine{background:color-mix(in srgb,var(--bubble-user) 78%,transparent)}
 .phone[data-theme=glass] .chatHead{background:#00000033;backdrop-filter:blur(8px)}
 .actionBtn{color:var(--button)}

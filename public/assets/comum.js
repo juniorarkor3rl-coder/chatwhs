@@ -39,14 +39,27 @@ async function hashAdmin(password) {
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/* Telefone brasileiro */
+/* Telefone brasileiro — padrão estrito, nem mais nem menos:
+   - código do país 55 opcional (com ou sem "+"); outro país não aceita
+   - celular: DDD válido + 9 + 8 dígitos = 11 dígitos (13 com o 55)
+   - fixo (só se onlyMobile estiver desligado): DDD válido + número
+     começando de 2 a 5 + 7 dígitos = 10 dígitos (12 com o 55)
+   - DDD precisa existir no Brasil; letra no meio invalida */
+const VALID_DDDS = new Set([
+  11,12,13,14,15,16,17,18,19,21,22,24,27,28,31,32,33,34,35,37,38,
+  41,42,43,44,45,46,47,48,49,51,53,54,55,61,62,63,64,65,66,67,68,69,
+  71,73,74,75,77,79,81,82,83,84,85,86,87,88,89,91,92,93,94,95,96,97,98,99
+]);
 function validPhone(raw, onlyMobile) {
-  let d = String(raw || '').replace(/\D/g, '');
-  if (d.startsWith('55') && d.length > 11) d = d.slice(2);
+  const texto = String(raw || '').trim();
+  if (/[A-Za-z]/.test(texto)) return null;
+  if (texto.startsWith('+') && !texto.startsWith('+55')) return null;
+  let d = texto.replace(/\D/g, '');
+  if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
   if (onlyMobile ? d.length !== 11 : ![10, 11].includes(d.length)) return null;
-  const ddd = Number(d.slice(0, 2));
-  if (ddd < 11 || ddd > 99) return null;
+  if (!VALID_DDDS.has(Number(d.slice(0, 2)))) return null;
   if (d.length === 11 && d[2] !== '9') return null;
+  if (d.length === 10 && !/[2-5]/.test(d[2])) return null;
   const pretty = d.length === 11
     ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`
     : `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
@@ -57,12 +70,12 @@ const STEP_TYPES = {
   text: 'Mensagem', phone: 'Telefone (validação)', photo: 'Foto',
   album: 'Álbum fotos/vídeos', testimonial: 'Depoimento',
   buttons: 'Botões de resposta', link: 'Botão de link',
-  timer: 'Temporizador', checkout: 'Checkout Pix'
+  timer: 'Temporizador', progress: 'Barra de progresso', checkout: 'Checkout Pix'
 };
 
 function newStep(type) {
   const base = { id: uid(), type, waitSec: 0.8, typingSec: 1 };
-  return { ...base,
+  return { ...base, ...({
     text: { text: '' },
     phone: { prompt: 'Me passa seu WhatsApp com DDD:', onlyMobile: true,
       invalidText: 'Número inválido, confere o DDD?', successText: 'Anotado: {{telefone}} ✅' },
@@ -72,8 +85,9 @@ function newStep(type) {
     buttons: { text: '', options: [{ label: 'Quero', reply: '' }] },
     link: { text: '', label: 'Abrir', url: 'https://' },
     timer: { title: 'Oferta vale por', durationSec: 300, waitUntilEnd: false },
+    progress: { text: 'Preparando tudo pra você...', durationSec: 10 },
     checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
-  }[type];
+  }[type]) };
 }
 
 function exampleFlow() {
@@ -113,6 +127,9 @@ function validateFlow(f) {
       if (!Array.isArray(s.bumps) || s.bumps.length > 2) erros.push(`${n}: bumps precisa ser lista com no máximo 2`);
       (s.bumps || []).forEach(b => { if (!(Number(b.price) > 0)) erros.push(`${n}: bump "${b.label}" sem preço válido`); });
     }
+    if (s.type === 'progress' &&
+        !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 5 && Number(s.durationSec) <= 20))
+      erros.push(`${n}: duração da barra de progresso precisa ser de 5 a 20 segundos`);
     if (s.type === 'album' && !Array.isArray(s.items)) erros.push(`${n}: álbum sem items`);
     if (s.type === 'buttons' && (!Array.isArray(s.options) || !s.options.length)) erros.push(`${n}: botões sem opções`);
     for (const k of ['url']) {

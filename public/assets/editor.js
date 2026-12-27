@@ -188,6 +188,13 @@ function stepEditor(step, i) {
     field('Título', step.title, 'data-k="title"') +
     field('Duração (segundos)', step.durationSec, 'data-k="durationSec" type="number" min="1"') +
     `<label><input type="checkbox" data-k="waitUntilEnd" ${step.waitUntilEnd ? 'checked' : ''} style="width:auto"> Aguardar terminar antes de seguir</label>`;
+  if (step.type === 'progress') body =
+    area('Texto acima da barra', step.text, 'data-k="text"') +
+    `<label>Duração da animação</label><select data-k="durationSec">
+       ${Array.from({ length: 16 }, (_, k) => k + 5).map(s =>
+         `<option value="${s}" ${Number(step.durationSec) === s ? 'selected' : ''}>${s} segundos</option>`).join('')}
+     </select>
+     <div class="ok">A barra enche na tela do visitante e, ao chegar em 100%, a conversa segue sozinha para a próxima etapa.</div>`;
   if (step.type === 'checkout') body =
     field('Produto', step.product, 'data-k="product"') +
     field('Preço (R$)', step.price, 'data-k="price" type="number" step="0.01" min="0"') +
@@ -312,6 +319,7 @@ function syncHead() {
 }
 const previewConv = createConversation({
   feedEl: $('#feed'), statusEl: $('#status'), realCheckout: false,
+  speed: () => Number($('#speed').value || 1),
 });
 wireComposer($('#composer'), previewConv, $('#feed'));
 async function preview() {

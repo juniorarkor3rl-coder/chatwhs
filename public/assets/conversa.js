@@ -5,8 +5,9 @@
    no servidor. Botão "já paguei" apenas consulta, nunca libera. */
 
 function createConversation(opts) {
-  const { feedEl, statusEl, speed = 1, logEvent = () => {}, realCheckout = false,
+  const { feedEl, statusEl, logEvent = () => {}, realCheckout = false,
           slug = null, sessionId = null, adminHash = null } = opts;
+  const getSpeed = () => Math.max(0.1, Number(typeof opts.speed === 'function' ? opts.speed() : opts.speed) || 1);
   let seq = 0, vars = {}, pendingPhone = null, flow = null;
   const fillVars = s => String(s || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] || '');
   const stamp = () => `<time>${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>`;
@@ -35,8 +36,8 @@ function createConversation(opts) {
 
     for (const step of steps) {
       if (seq !== my) return;
-      if (step.typingSec > 0) { statusEl.textContent = 'digitando...'; await sleep(step.typingSec * 1000 / speed); }
-      if (step.waitSec > 0) await sleep(step.waitSec * 1000 / speed);
+      if (step.typingSec > 0) { statusEl.textContent = 'digitando...'; await sleep(step.typingSec * 1000 / getSpeed()); }
+      if (step.waitSec > 0) await sleep(step.waitSec * 1000 / getSpeed());
       if (seq !== my) return;
       statusEl.textContent = 'Online';
       logEvent('etapa_exibida', step, step.type);
@@ -123,7 +124,34 @@ function createConversation(opts) {
           if (left > 0 && seq === my) setTimeout(tick, 250);
         };
         tick();
-        if (step.waitUntilEnd) await sleep(step.durationSec * 1000 / speed);
+        if (step.waitUntilEnd) await sleep(step.durationSec * 1000 / getSpeed());
+      }
+      else if (step.type === 'progress') {
+        // Barra de progresso: texto acima, animação de 5 a 20s
+        // (duração escolhida no editor) e a conversa segue sozinha.
+        const duracao = Math.min(20, Math.max(5, Number(step.durationSec) || 10));
+        const el = add(`<div class="progressCard">
+          <div class="progressText">${esc(fillVars(step.text))}</div>
+          <div class="track"><div class="fill" style="width:0%"></div></div>
+          <div class="progressPct">0%</div></div>`);
+        const fill = el.querySelector('.fill'), pct = el.querySelector('.progressPct');
+        statusEl.textContent = 'preparando...';
+        const totalMs = duracao * 1000 / getSpeed();
+        await new Promise(resolve => {
+          const inicio = performance.now();
+          const tick = agora => {
+            if (seq !== my) return resolve();
+            const frac = Math.min(1, (agora - inicio) / totalMs);
+            fill.style.width = (frac * 100) + '%';
+            pct.textContent = Math.round(frac * 100) + '%';
+            if (frac < 1) requestAnimationFrame(tick);
+            else resolve();
+          };
+          requestAnimationFrame(tick);
+        });
+        if (seq !== my) return;
+        statusEl.textContent = 'Online';
+        logEvent('progresso_concluido', step, `${duracao}s`);
       }
       else if (step.type === 'checkout') {
         await renderCheckout(step, add, my);
@@ -212,6 +240,9 @@ function createConversation(opts) {
           add(`<div class="bubble">[Prévia] Pix de exemplo gerado — nenhum pagamento real.${stamp()}</div>`);
           return finish();
         }
+        const telOk = validPhone(dados.telefone, true);
+        if (!telOk) return erro('WhatsApp inválido: informe DDD + celular de 11 dígitos (ex.: 11 98765-4321).');
+        dados.telefone = telOk.digits;
         e.target.disabled = true; e.target.textContent = 'Gerando seu Pix...';
         try {
           if (!orderCode) {
