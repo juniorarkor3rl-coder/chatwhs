@@ -277,8 +277,12 @@ function renderTab() {
   if (tab === 'look') {
     const a = flow.appearance;
     const temas = [['glass','Vidro transparente (glass)'],['light','Claro'],['dark','Escuro'],['auto','Automático (segue o aparelho)']];
+    const papel = a.wallpaper === 'none' ? 'none' : 'whatsapp';
     box.innerHTML = `<label>Tema da conversa</label><select id="theme" data-look>
         ${temas.map(([v, rotulo]) => `<option value="${v}" ${a.theme === v ? 'selected' : ''}>${rotulo}</option>`).join('')}</select>
+      <label>Papel de parede do chat</label><select id="wallpaper" data-look>
+        <option value="whatsapp" ${papel === 'whatsapp' ? 'selected' : ''}>Verde estilo WhatsApp (padrão)</option>
+        <option value="none" ${papel === 'none' ? 'selected' : ''}>Sem papel de parede (só a cor de fundo)</option></select>
       <div class="row">
         <div>${field('Fundo', a.bg, 'id="bg" type="color" data-look')}</div>
         <div>${field('Balão do bot', a.bubbleBot, 'id="bubbleBot" type="color" data-look')}</div>

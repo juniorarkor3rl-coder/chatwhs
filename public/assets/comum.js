@@ -95,7 +95,7 @@ function exampleFlow() {
     version: 1, projectName: 'Novo projeto', botName: 'Atendimento',
     avatarUrl: '', welcome: 'Oi! Que bom te ver por aqui!',
     defaultReply: 'Anotado! Se quiser, é só tocar nos botões da conversa que eu te guio.',
-    appearance: { theme: 'dark', bg: '#0b141a', bubbleBot: '#202c33', bubbleUser: '#005c4b', button: '#00a884' },
+    appearance: { theme: 'dark', wallpaper: 'whatsapp', bg: '#0b141a', bubbleBot: '#202c33', bubbleUser: '#005c4b', button: '#00a884' },
     steps: [
       { id: uid(), type: 'text', waitSec: 0.8, typingSec: 1.2, text: 'Deixa eu te mostrar como funciona:' },
       { id: uid(), type: 'buttons', waitSec: 0.8, typingSec: 1.2, text: 'Quer garantir o seu?',
@@ -139,6 +139,7 @@ function validateFlow(f) {
   });
   const a = f.appearance || {};
   if (a.theme && !['glass','light','dark','auto'].includes(a.theme)) erros.push('Tema inválido');
+  if (a.wallpaper && !['whatsapp','none'].includes(a.wallpaper)) erros.push('Papel de parede inválido');
   if (f.avatarUrl && !/^https:\/\//.test(f.avatarUrl) &&
       !/^data:image\/(jpeg|png|webp);base64,/.test(f.avatarUrl))
     erros.push('Foto de perfil precisa ser link https ou foto enviada pelo editor');
@@ -153,6 +154,9 @@ function applyAppearance(phoneEl, appearance) {
   let theme = a.theme || 'dark';
   if (theme === 'auto') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   phoneEl.dataset.theme = theme;
+  /* papel de parede verde estilo WhatsApp é o padrão (fluxo antigo sem o
+     campo também ganha); só some se o Fábio remover na aba Aparência */
+  phoneEl.dataset.wallpaper = a.wallpaper === 'none' ? 'none' : 'whatsapp';
   const padroes = theme === 'light'
     ? { bg: '#e7dfd3', bubbleBot: '#ffffff', bubbleUser: '#d9fdd3', button: '#128c7e' }
     : { bg: '#0b141a', bubbleBot: '#202c33', bubbleUser: '#005c4b', button: '#00a884' };
