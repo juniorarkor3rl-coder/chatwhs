@@ -1,0 +1,102 @@
+*{box-sizing:border-box}
+body{margin:0;font:15px system-ui,sans-serif;background:#0b141a;color:#e9edef}
+header{display:flex;align-items:center;gap:8px;padding:12px 16px;background:#111b21;border-bottom:1px solid #222d34;flex-wrap:wrap}
+.logo{font-size:28px}.grow{flex:1;min-width:0}.sub{color:#8696a0;font-size:13px}
+button{background:#202c33;color:#e9edef;border:1px solid #2a3942;border-radius:10px;padding:9px 14px;cursor:pointer;font:600 14px system-ui}
+button:hover{filter:brightness(1.15)}
+button.primary{background:#00a884;border-color:#00a884;color:#06281f}
+button.accent{background:#25d366;border-color:#25d366;color:#06281f}
+main{display:grid;grid-template-columns:1fr 420px;gap:20px;max-width:1280px;margin:auto;padding:20px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.panel{background:#111b21;border:1px solid #222d34;border-radius:16px;padding:16px}
+.tabs{display:flex;gap:6px;border-bottom:1px solid #222d34;margin-bottom:14px;flex-wrap:wrap}
+.tabs button{background:none;border:none;border-bottom:3px solid transparent;border-radius:0;color:#8696a0}
+.tabs button.active{color:#00a884;border-color:#00a884}
+.step{border:1px solid #222d34;border-radius:14px;padding:14px;margin-bottom:12px;background:#0d171d}
+.stepHead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.stepHead b{flex:1}
+.stepHead button{padding:5px 9px}
+label{display:block;margin:12px 0 4px;color:#aebac1;font-size:13px;font-weight:600}
+input,textarea,select{width:100%;background:#202c33;border:1px solid #2a3942;border-radius:10px;color:#e9edef;padding:10px;font:inherit}
+textarea{resize:vertical}
+.row{display:flex;gap:8px;align-items:center}.between{justify-content:space-between}
+.row>*{flex:1}.row>.noflex{flex:none}
+.small{font-size:13px;color:#8696a0}
+.warn{background:#3a2f10;border:1px solid #8a6d1a;color:#ffd968;border-radius:12px;padding:12px;margin:12px 0;font-size:14px}
+.ok{background:#0d2b21;border:1px solid #00a884;color:#7fe7c8;border-radius:12px;padding:12px;margin:12px 0;font-size:14px}
+.addStep{width:100%;border-style:dashed;padding:14px;color:#00a884}
+input[type=range]{padding:0;accent-color:#00a884}
+.phone{--bg:#0b141a;--bubble-bot:#202c33;--bubble-user:#005c4b;--button:#00a884;background:var(--bg);border:1px solid #222d34;border-radius:24px;overflow:hidden;display:flex;flex-direction:column;height:min(760px,calc(100dvh - 170px));margin-top:12px}
+.phone.big{height:100dvh;border-radius:0;margin:0}
+.chatHead{display:flex;gap:12px;align-items:center;background:#202c33;padding:12px 16px}
+.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#00a884,#128c7e);background-size:cover;background-position:center;flex:none}
+.status{font-size:12px;color:#8696a0}
+.feed{flex:1;overflow:auto;padding:16px 12px;background:var(--bg);background-image:radial-gradient(#ffffff08 1px,transparent 1px);background-size:22px 22px}
+.bubble{background:var(--bubble-bot);border-radius:4px 14px 14px 14px;padding:10px 13px;margin:7px 0;width:fit-content;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;box-shadow:0 1px 2px #0008}
+.bubble.mine{margin-left:auto;background:var(--bubble-user);border-radius:14px 4px 14px 14px}
+.bubble time{float:right;font-size:10px;opacity:.65;margin:8px 0 0 12px}
+.album{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin:7px 0;max-width:92%}
+.album .cell{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:1;background:var(--bubble-bot);cursor:pointer;border:none;padding:0}
+.album .cell:only-child{grid-column:1/-1;aspect-ratio:4/3}
+.album img,.album video{width:100%;height:100%;object-fit:cover;display:block}
+.cell time{position:absolute;right:8px;bottom:6px;font-size:10px;color:#fff;text-shadow:0 1px 3px #000}
+.badge{position:absolute;left:8px;top:8px;background:#000a;color:#7fe7c8;font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px}
+.testimonial{background:var(--bubble-bot);border-radius:4px 14px 14px 14px;padding:8px;margin:7px 0;width:min(340px,92%);box-shadow:0 1px 2px #0008}
+.testimonial .media{position:relative;border-radius:10px;overflow:hidden;cursor:pointer}
+.testimonial img,.testimonial video{width:100%;display:block;max-height:340px;object-fit:cover}
+.testimonial .caption{padding:10px 6px 2px;line-height:1.45}
+.testimonial .author{color:#8696a0;font-size:13px;padding:0 6px 6px}
+.stars{color:#ffb627;letter-spacing:2px}
+.actionBtn{display:block;width:min(340px,92%);margin:7px 0;background:#202c33;color:#53bdeb;border:none;border-radius:12px;padding:13px;font-weight:700}
+.timerCard{background:var(--bubble-bot);border-radius:14px;padding:14px;margin:7px 0;width:min(340px,92%)}
+.timerCard output{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.track{height:9px;background:#ffffff22;border-radius:99px;margin-top:10px;overflow:hidden}
+.fill{height:100%;background:#00a884;border-radius:99px;transition:width .3s linear}
+.checkout{background:#f7f8fa;color:#1c2b33;border-radius:16px;padding:16px;margin:7px 0;width:min(360px,94%)}
+.checkout h3{margin:0 0 4px}
+.checkout .bump{display:flex;gap:10px;align-items:flex-start;border:1px solid #d9e2e8;border-radius:12px;padding:11px;margin:9px 0;cursor:pointer}
+.checkout .bump input{width:auto;margin-top:3px}
+.checkout .total{font-size:20px;font-weight:800;margin:12px 0}
+.checkout canvas{display:block;margin:10px auto;max-width:100%}
+.checkout textarea{background:#fff;color:#1c2b33;border-color:#d9e2e8;font-size:12px}
+.checkout button{width:100%;margin-top:8px}
+.seal{display:inline-block;background:#fff3cd;color:#7a5b00;font-size:11px;font-weight:800;padding:3px 9px;border-radius:20px}
+#composer{display:flex;gap:8px;padding:10px;background:#202c33}
+#composer input{border-radius:24px;border:none;background:#2a3942}
+#composer button{border-radius:50%;width:46px;height:46px;background:#00a884;color:#06281f;border:none;flex:none}
+#testMode{position:fixed;inset:0;background:#0b141a;z-index:50}
+#btnExitTest{position:fixed;top:12px;right:12px;z-index:51}
+#testMode .phone{max-width:520px;margin:auto}
+#lightbox{position:fixed;inset:0;background:#000e;z-index:60;display:grid;place-items:center;padding:20px}
+#lightbox[hidden]{display:none}
+#lightboxBody img,#lightboxBody video{max-width:min(94vw,900px);max-height:82dvh;border-radius:14px}
+#lightboxClose{position:fixed;top:14px;right:14px}
+#lightboxNote{color:#aebac1;text-align:center;margin-top:10px}
+dialog{background:#111b21;color:#e9edef;border:1px solid #2a3942;border-radius:16px;width:min(440px,94vw);padding:20px}
+dialog::backdrop{background:#000a}
+dialog button{width:100%;margin:5px 0;text-align:left}
+.eventRow{border-bottom:1px solid #222d34;padding:8px 0;font-size:13px}
+.eventRow span{color:#8696a0}
+</style>
+
+/* temas da conversa */
+.phone[data-theme=light]{color:#111b21}
+.phone[data-theme=light] .chatHead{background:#f0f2f5;color:#111b21}
+.phone[data-theme=light] .status{color:#667781}
+.phone[data-theme=light] #composer{background:#f0f2f5}
+.phone[data-theme=light] #composer input{background:#fff;color:#111b21}
+.phone[data-theme=light] .actionBtn{background:#fff}
+.phone[data-theme=glass] .feed{background:linear-gradient(160deg,var(--bg),#00000055)}
+.phone[data-theme=glass] .bubble,.phone[data-theme=glass] .testimonial,.phone[data-theme=glass] .timerCard{backdrop-filter:blur(8px);background:color-mix(in srgb,var(--bubble-bot) 72%,transparent)}
+.phone[data-theme=glass] .bubble.mine{background:color-mix(in srgb,var(--bubble-user) 78%,transparent)}
+.phone[data-theme=glass] .chatHead{background:#00000033;backdrop-filter:blur(8px)}
+.actionBtn{color:var(--button)}
+.checkout .dados input{margin:6px 0;background:#fff;color:#1c2b33;border-color:#d9e2e8}
+.checkout button.primary{background:var(--button);border-color:var(--button);color:#fff}
+.phone.full{height:100dvh;border-radius:0;border:none;margin:0}
+body.visitor{margin:0}
+body.visitor .phone{max-width:560px;margin:auto}
+.loginBox{max-width:380px;margin:12dvh auto;background:#111b21;border:1px solid #222d34;border-radius:16px;padding:24px}
+.funnelTable{width:100%;border-collapse:collapse;font-size:14px}
+.funnelTable th,.funnelTable td{border-bottom:1px solid #222d34;padding:8px 6px;text-align:left}
+.funnelTable th{color:#8696a0;font-size:12px}

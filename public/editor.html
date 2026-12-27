@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balão — editor de chatbot</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎈</text></svg>">
+<link rel="stylesheet" href="/assets/balao.css">
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+</head>
+<body>
+<div id="loginBox" class="loginBox">
+  <div class="logo">🎈</div>
+  <h2>Balão</h2>
+  <p class="small">Editor protegido. Use a mesma senha do admin das suas lojas.</p>
+  <label>Senha</label>
+  <input type="password" id="loginPassword" autocomplete="current-password">
+  <p class="small" id="loginError" style="color:#ff8a80"></p>
+  <button id="btnLogin" class="primary" style="width:100%;margin-top:12px">Entrar</button>
+</div>
+
+<div id="app" hidden>
+<header>
+  <div class="logo">🎈</div>
+  <div class="grow">
+    <strong>Balão</strong>
+    <div class="sub" id="projectLabel">Editor de chatbot</div>
+  </div>
+  <button id="btnFlows">Projetos</button>
+  <button id="btnNew">Novo</button>
+  <button id="btnImport">Importar</button>
+  <button id="btnExport">Exportar</button>
+  <input type="file" id="importFile" accept="application/json" hidden>
+  <button id="btnSave" class="primary">Salvar</button>
+  <button id="btnTest" class="accent">▶ Testar</button>
+</header>
+
+<main id="editorMain">
+  <section class="panel">
+    <nav class="tabs">
+      <button data-tab="flow" class="active">Fluxo</button>
+      <button data-tab="look">Aparência</button>
+      <button data-tab="settings">Ajustes</button>
+      <button data-tab="events">Funil</button>
+    </nav>
+    <div id="tabContent"></div>
+  </section>
+
+  <aside class="previewWrap">
+    <div class="row between">
+      <b>Prévia ao vivo</b>
+      <label class="small">Velocidade
+        <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select>
+      </label>
+      <button id="btnReplay">↻ Repetir</button>
+    </div>
+    <div class="phone" id="phone">
+      <div class="chatHead">
+        <div class="avatar" id="avatar"></div>
+        <div class="grow"><b id="botName"></b><div class="status" id="status">Online</div></div>
+      </div>
+      <div class="feed" id="feed"></div>
+      <form id="composer"><input placeholder="Digite uma mensagem..." autocomplete="off"><button>➤</button></form>
+    </div>
+    <p class="small">Na prévia o Pix é exemplo não pagável. No botão Testar, o Pix é real (eventos marcados como teste).</p>
+  </aside>
+</main>
+</div>
+
+<div id="testMode" hidden>
+  <button id="btnExitTest">✕ Sair do teste</button>
+  <div class="phone big" id="phoneTest"></div>
+</div>
+
+<div id="lightbox" hidden>
+  <button id="lightboxClose">✕</button>
+  <div id="lightboxBody"></div>
+  <div id="lightboxNote"></div>
+</div>
+
+<dialog id="dlg"></dialog>
+<script src="/assets/comum.js"></script>
+<script src="/assets/conversa.js"></script>
+<script src="/assets/editor.js"></script>
+</body>
+</html>

@@ -1,0 +1,308 @@
+'use strict';
+/* Balão — reprodução da conversa (visitante, prévia e teste do editor).
+   Checkout real: pedido criado por RPC (total recalculado no servidor),
+   cobrança pela Edge Function, liberação só com pagamento confirmado
+   no servidor. Botão "já paguei" apenas consulta, nunca libera. */
+
+function createConversation(opts) {
+  const { feedEl, statusEl, speed = 1, logEvent = () => {}, realCheckout = false,
+          slug = null, sessionId = null, adminHash = null } = opts;
+  let seq = 0, vars = {}, pendingPhone = null, flow = null;
+  const fillVars = s => String(s || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] || '');
+  const stamp = () => `<time>${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>`;
+
+  function openLightbox(html, note) {
+    $('#lightboxBody').innerHTML = html;
+    $('#lightboxNote').textContent = note || '';
+    $('#lightbox').hidden = false;
+  }
+
+  async function run(flowData) {
+    const my = ++seq;
+    flow = flowData; vars = {}; pendingPhone = null;
+    feedEl.innerHTML = '';
+    const steps = [
+      ...(flow.welcome || '').split('\n').map(t => t.trim()).filter(Boolean)
+        .map(text => ({ id: 'welcome', type: 'text', text, waitSec: 0.6, typingSec: 0.8 })),
+      ...flow.steps
+    ];
+    const scroll = () => { feedEl.scrollTop = feedEl.scrollHeight; };
+    const add = html => {
+      const d = document.createElement('div'); d.innerHTML = html;
+      feedEl.append(d.firstElementChild); scroll(); return feedEl.lastElementChild;
+    };
+    logEvent('conversa_iniciada', null, flow.projectName || '');
+
+    for (const step of steps) {
+      if (seq !== my) return;
+      if (step.typingSec > 0) { statusEl.textContent = 'digitando...'; await sleep(step.typingSec * 1000 / speed); }
+      if (step.waitSec > 0) await sleep(step.waitSec * 1000 / speed);
+      if (seq !== my) return;
+      statusEl.textContent = 'Online';
+      logEvent('etapa_exibida', step, step.type);
+
+      if (step.type === 'text') {
+        add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
+      }
+      else if (step.type === 'photo' || step.type === 'album') {
+        const items = step.type === 'photo' ? [{ url: step.url, kind: 'image' }] : (step.items || []);
+        const album = add(`<div class="album"></div>`);
+        for (const item of items) {
+          const blur = step.type === 'photo' ? step.blur : (item.kind === 'image' ? step.blurPhoto : step.blurVideo);
+          const cell = document.createElement('button'); cell.className = 'cell';
+          if (!item.url || (item.kind === 'video' && blur > 0)) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
+          else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" preload="metadata" playsinline></video>${stamp()}`;
+          else cell.innerHTML = `${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}<img src="${esc(item.url)}" alt="">${stamp()}`;
+          cell.onclick = () => {
+            if (!item.url || (item.kind === 'video' && blur > 0))
+              return openLightbox('<div style="font-size:64px">🔒</div>', 'Conteúdo protegido. O original não foi enviado.');
+            if (item.kind === 'video')
+              return openLightbox(`<video src="${esc(item.url)}" controls autoplay playsinline></video>`, '');
+            openLightbox(`<img src="${esc(item.url)}" alt="">`,
+              blur > 0 ? '🔒 Versão protegida — o original não foi enviado para o seu aparelho.' : '');
+          };
+          album.append(cell);
+        }
+        scroll();
+      }
+      else if (step.type === 'testimonial') {
+        const el = add(`<div class="testimonial">
+          <div class="media">${step.url
+            ? (step.kind === 'video' && step.blur > 0 ? '<span class="badge">🔒 Protegido</span>'
+               : step.kind === 'video' ? `<video src="${esc(step.url)}" controls preload="metadata" playsinline></video>`
+               : `${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}<img src="${esc(step.url)}" alt="">`)
+            : '<span class="badge">🔒 Protegido</span>'}</div>
+          ${step.rating ? `<div class="stars">${'★'.repeat(step.rating)}${'☆'.repeat(5 - step.rating)}</div>` : ''}
+          <div class="caption">${esc(step.caption)}</div>
+          <div class="author">— ${esc(step.author)}${step.city ? ' · ' + esc(step.city) : ''} ${stamp()}</div></div>`);
+        logEvent('depoimento_exibido', step, step.author || '');
+        const media = el.querySelector('.media');
+        if (media && step.kind === 'image' && step.url) media.onclick = () =>
+          openLightbox(`<img src="${esc(step.url)}" alt="">`,
+            step.blur > 0 ? '🔒 Versão protegida — o original não foi enviado.' : esc(step.caption));
+      }
+      else if (step.type === 'buttons') {
+        add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
+        await new Promise(resolve => {
+          const btns = [];
+          for (const opt of step.options) {
+            const b = add(`<button class="actionBtn">${esc(opt.label)}</button>`);
+            btns.push(b);
+            b.onclick = () => {
+              btns.forEach(x => x.remove());
+              logEvent('botao_tocado', step, opt.label);
+              add(`<div class="bubble mine">${esc(opt.label)}${stamp()}</div>`);
+              if (opt.reply) add(`<div class="bubble">${esc(fillVars(opt.reply))}${stamp()}</div>`);
+              resolve();
+            };
+          }
+          statusEl.textContent = 'aguardando resposta';
+        });
+        statusEl.textContent = 'Online';
+      }
+      else if (step.type === 'link') {
+        add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
+        const b = add(`<button class="actionBtn">↗ ${esc(step.label)}</button>`);
+        b.onclick = () => { logEvent('link_tocado', step, step.label); window.open(step.url, '_blank', 'noopener'); };
+      }
+      else if (step.type === 'phone') {
+        add(`<div class="bubble">${esc(fillVars(step.prompt))}${stamp()}</div>`);
+        statusEl.textContent = 'aguardando telefone com DDD';
+        await new Promise(resolve => { pendingPhone = { resolve, step, add }; });
+        statusEl.textContent = 'Online';
+      }
+      else if (step.type === 'timer') {
+        const el = add(`<div class="timerCard"><div>${esc(step.title)}</div>
+          <output></output><div class="track"><div class="fill"></div></div></div>`);
+        const out = el.querySelector('output'), fill = el.querySelector('.fill');
+        const end = Date.now() + step.durationSec * 1000;
+        const tick = () => {
+          const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+          out.textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+          fill.style.width = (100 * left / step.durationSec) + '%';
+          if (left > 0 && seq === my) setTimeout(tick, 250);
+        };
+        tick();
+        if (step.waitUntilEnd) await sleep(step.durationSec * 1000 / speed);
+      }
+      else if (step.type === 'checkout') {
+        await renderCheckout(step, add, my);
+        if (seq !== my) return;
+      }
+      scroll();
+    }
+    statusEl.textContent = 'Online';
+    logEvent('conversa_concluida', null, '');
+  }
+
+  async function renderCheckout(step, add, my) {
+    logEvent('checkout_exibido', step, step.product);
+    const el = add(`<div class="checkout">
+      ${realCheckout ? '' : '<span class="seal">PRÉVIA — EXEMPLO NÃO PAGÁVEL</span>'}
+      <h3>${esc(step.product)}</h3>
+      <div class="small">Pague com Pix aqui mesmo na conversa.</div>
+      <div class="bumps"></div>
+      <div class="total"></div>
+      <div class="dados">
+        <input name="nome" placeholder="Nome completo" autocomplete="name">
+        <input name="email" placeholder="E-mail" type="email" autocomplete="email">
+        <input name="cpf" placeholder="CPF (só números)" inputmode="numeric" autocomplete="off">
+        <input name="telefone" placeholder="WhatsApp com DDD" inputmode="tel" autocomplete="tel">
+      </div>
+      <button class="gerar primary">Gerar Pix</button>
+      <div class="pixArea" hidden>
+        <canvas width="220" height="220"></canvas>
+        <label>Pix copia e cola</label>
+        <textarea readonly rows="3"></textarea>
+        <button class="copy">Copiar código Pix</button>
+        <div class="small expires"></div>
+        <div class="small">Confira o recebedor no app do banco antes de confirmar.</div>
+        <button class="paid primary">Já paguei</button>
+        <div class="small aguardando"></div>
+      </div>
+      <div class="small erro" style="color:#c0392b"></div>
+    </div>`);
+    const chosen = new Set();
+    const total = () => Number(step.price || 0) +
+      (step.bumps || []).filter((_, i) => chosen.has(i)).reduce((s, b) => s + Number(b.price || 0), 0);
+    const refresh = () => { el.querySelector('.total').textContent = brl(total()); };
+    (step.bumps || []).forEach((bump, i) => {
+      const label = document.createElement('label'); label.className = 'bump';
+      label.innerHTML = `<input type="checkbox"><span><b>${esc(bump.label)}</b> — ${brl(bump.price)}<br><span class="small">${esc(bump.desc || '')}</span></span>`;
+      label.querySelector('input').onchange = e => {
+        e.target.checked ? chosen.add(i) : chosen.delete(i);
+        logEvent(e.target.checked ? 'bump_marcado' : 'bump_desmarcado', step, bump.label);
+        refresh();
+      };
+      el.querySelector('.bumps').append(label);
+    });
+    refresh();
+    if (vars.telefoneDigits) el.querySelector('[name=telefone]').value = vars.telefoneDigits;
+    statusEl.textContent = 'aguardando pagamento';
+
+    await new Promise(resolve => {
+      let orderCode = null, pollTimer = null, countdown = null, done = false;
+      const finish = () => {
+        if (done) return; done = true;
+        clearInterval(pollTimer); clearInterval(countdown);
+        statusEl.textContent = 'Online';
+        resolve();
+      };
+      const erro = msg => { el.querySelector('.erro').textContent = msg || ''; };
+
+      async function checkPaid(manual) {
+        if (!orderCode || done) return;
+        const { data } = await edgeFn('balao-criar-cobranca', { code: orderCode, check: true });
+        if (data?.status === 'pagamento_aprovado') {
+          logEvent('pagamento_confirmado', step, orderCode);
+          el.querySelector('.aguardando').textContent = 'Pagamento confirmado ✅';
+          finish();
+        } else if (manual) {
+          el.querySelector('.aguardando').textContent =
+            'Ainda não caiu por aqui. Assim que o banco confirmar, a conversa continua sozinha.';
+        }
+      }
+
+      el.querySelector('.gerar').onclick = async e => {
+        erro('');
+        const dados = Object.fromEntries([...el.querySelectorAll('.dados input')].map(i => [i.name, i.value.trim()]));
+        if (!realCheckout) {
+          // Prévia do editor: simulação marcada, nunca finge venda real.
+          logEvent('pagamento_simulado', step, step.product);
+          add(`<div class="bubble">[Prévia] Pix de exemplo gerado — nenhum pagamento real.${stamp()}</div>`);
+          return finish();
+        }
+        e.target.disabled = true; e.target.textContent = 'Gerando seu Pix...';
+        try {
+          if (!orderCode) {
+            const order = await rpc('balao_create_order', {
+              p_slug: slug, p_step_id: step.id, p_bumps: [...chosen],
+              p_customer: dados, p_session: sessionId, p_admin_hash: adminHash,
+            });
+            orderCode = order.code;
+            el.querySelector('.total').textContent = brl(order.total_cents / 100);
+            logEvent('pedido_criado', step, orderCode);
+          }
+          const { ok, data } = await edgeFn('balao-criar-cobranca', { code: orderCode });
+          if (!ok || !data?.pix?.copy_paste) {
+            throw new Error(data?.error || 'Não foi possível gerar o Pix agora. Tente de novo.');
+          }
+          const code = data.pix.copy_paste;
+          el.querySelector('.pixArea').hidden = false;
+          el.querySelector('.dados').hidden = true;
+          e.target.hidden = true;
+          el.querySelectorAll('.bump input').forEach(i => i.disabled = true);
+          el.querySelector('textarea').value = code;
+          if (window.QRCode) QRCode.toCanvas(el.querySelector('canvas'), code, { width: 220 }).catch(() => {});
+          logEvent('pix_gerado', step, data.gateway || '');
+          let left = (step.expiresMin || 15) * 60;
+          if (data.pix.expiration) {
+            const diff = Math.round((new Date(data.pix.expiration) - Date.now()) / 1000);
+            if (diff > 0) left = diff;
+          }
+          const expEl = el.querySelector('.expires');
+          const tick = () => {
+            expEl.textContent = left > 0
+              ? `Este código expira em ${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`
+              : 'Código expirado. Toque em gerar novamente.';
+            if (left === 0) logEvent('pix_expirado', step, orderCode);
+            left--;
+          };
+          tick(); countdown = setInterval(tick, 1000);
+          el.querySelector('.copy').onclick = async ev => {
+            try { await navigator.clipboard.writeText(code); ev.target.textContent = 'Código copiado! ✓'; }
+            catch { el.querySelector('textarea').select(); }
+            logEvent('pix_copiado', step, orderCode);
+          };
+          el.querySelector('.paid').onclick = () => checkPaid(true);
+          pollTimer = setInterval(() => { if (seq === my) checkPaid(false); }, 4000);
+        } catch (err) {
+          erro(err.message);
+          e.target.disabled = false; e.target.textContent = 'Gerar Pix';
+        }
+      };
+    });
+  }
+
+  function handleComposer(text, feedEl2) {
+    const addMine = () => {
+      const d = document.createElement('div');
+      d.innerHTML = `<div class="bubble mine">${esc(text)}${stamp()}</div>`;
+      feedEl2.append(d.firstElementChild); feedEl2.scrollTop = feedEl2.scrollHeight;
+    };
+    if (pendingPhone) {
+      const { step, resolve, add } = pendingPhone;
+      const ok = validPhone(text, step.onlyMobile);
+      addMine();
+      if (!ok) {
+        logEvent('telefone_recusado', step, '');
+        add(`<div class="bubble">${esc(step.invalidText)}${stamp()}</div>`);
+        return;
+      }
+      vars.telefone = ok.pretty; vars.telefoneDigits = ok.digits;
+      logEvent('telefone_aceito', step, '');
+      add(`<div class="bubble">${esc(fillVars(step.successText))}${stamp()}</div>`);
+      pendingPhone = null; resolve();
+      return;
+    }
+    addMine();
+    if (flow?.defaultReply) setTimeout(() => {
+      const d = document.createElement('div');
+      d.innerHTML = `<div class="bubble">${esc(fillVars(flow.defaultReply))}${stamp()}</div>`;
+      feedEl2.append(d.firstElementChild); feedEl2.scrollTop = feedEl2.scrollHeight;
+    }, 900);
+  }
+
+  return { run, handleComposer, stop: () => { seq++; } };
+}
+
+function wireComposer(form, conversation, feedEl) {
+  if (!form) return;
+  form.onsubmit = e => {
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const text = input.value.trim(); if (!text) return;
+    input.value = '';
+    conversation.handleComposer(text, feedEl);
+  };
+}

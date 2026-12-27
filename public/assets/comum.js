@@ -1,0 +1,141 @@
+'use strict';
+/* Balão — comum ao editor e ao visitante.
+   Backend: mesmo Supabase das lojas, tabelas balao_* separadas.
+   Chave publishable pública; total e liberação sempre no servidor. */
+const SUPABASE_URL = 'https://tvetgdaeokfsbeeypeos.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_G-acTj7LY7g2YI7PwSOwIQ_z4Vdfq_W';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+const uid = () => Math.random().toString(36).slice(2, 10);
+const brl = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function rpc(fn, args) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error(data?.message || 'Erro no servidor');
+  return data;
+}
+async function edgeFn(name, body) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+/* Mesma senha do admin das lojas (hash conferido no servidor) */
+async function hashAdmin(password) {
+  const data = new TextEncoder().encode(`distribuidora-wap:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* Telefone brasileiro */
+function validPhone(raw, onlyMobile) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('55') && d.length > 11) d = d.slice(2);
+  if (onlyMobile ? d.length !== 11 : ![10, 11].includes(d.length)) return null;
+  const ddd = Number(d.slice(0, 2));
+  if (ddd < 11 || ddd > 99) return null;
+  if (d.length === 11 && d[2] !== '9') return null;
+  const pretty = d.length === 11
+    ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`
+    : `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
+  return { digits: d, pretty };
+}
+
+const STEP_TYPES = {
+  text: 'Mensagem', phone: 'Telefone (validação)', photo: 'Foto',
+  album: 'Álbum fotos/vídeos', testimonial: 'Depoimento',
+  buttons: 'Botões de resposta', link: 'Botão de link',
+  timer: 'Temporizador', checkout: 'Checkout Pix'
+};
+
+function newStep(type) {
+  const base = { id: uid(), type, waitSec: 0.8, typingSec: 1 };
+  return { ...base,
+    text: { text: '' },
+    phone: { prompt: 'Me passa seu WhatsApp com DDD:', onlyMobile: true,
+      invalidText: 'Número inválido, confere o DDD?', successText: 'Anotado: {{telefone}} ✅' },
+    photo: { url: '', blur: 0 },
+    album: { items: [], blurPhoto: 0, blurVideo: 0 },
+    testimonial: { kind: 'image', url: '', caption: '', author: '', city: '', rating: 5, blur: 0 },
+    buttons: { text: '', options: [{ label: 'Quero', reply: '' }] },
+    link: { text: '', label: 'Abrir', url: 'https://' },
+    timer: { title: 'Oferta vale por', durationSec: 300, waitUntilEnd: false },
+    checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
+  }[type];
+}
+
+function exampleFlow() {
+  return {
+    version: 1, projectName: 'Novo projeto', botName: 'Atendimento',
+    avatarUrl: '', welcome: 'Oi! Que bom te ver por aqui!',
+    defaultReply: 'Anotado! Se quiser, é só tocar nos botões da conversa que eu te guio.',
+    appearance: { theme: 'dark', bg: '#0b141a', bubbleBot: '#202c33', bubbleUser: '#005c4b', button: '#00a884' },
+    steps: [
+      { id: uid(), type: 'text', waitSec: 0.8, typingSec: 1.2, text: 'Deixa eu te mostrar como funciona:' },
+      { id: uid(), type: 'buttons', waitSec: 0.8, typingSec: 1.2, text: 'Quer garantir o seu?',
+        options: [{ label: 'Quero 🙌', reply: 'Perfeito! Só preciso do seu WhatsApp.' },
+                  { label: 'Só olhando', reply: 'Sem problema! Deixa seu WhatsApp que te aviso.' }] },
+      { id: uid(), type: 'phone', waitSec: 0.8, typingSec: 1.2, onlyMobile: true,
+        prompt: 'Me passa seu WhatsApp com DDD (ex.: 11 98765-4321):',
+        invalidText: 'Esse número não parece válido. Confere o DDD e tenta de novo?',
+        successText: 'Anotado: {{telefone}} ✅' },
+      { id: uid(), type: 'checkout', waitSec: 0.8, typingSec: 1, product: 'Meu produto digital', price: 19.9,
+        bumps: [], expiresMin: 15 },
+      { id: uid(), type: 'text', waitSec: 0.8, typingSec: 1.2,
+        text: 'Pronto! Pagamento confirmado ✅ Te mando os detalhes aqui e no seu WhatsApp {{telefone}}.' }
+    ]
+  };
+}
+
+/* Validação do JSON importado/salvo. Retorna lista de erros (vazia = ok). */
+function validateFlow(f) {
+  const erros = [];
+  if (!f || typeof f !== 'object') return ['Arquivo não é um fluxo válido'];
+  if (f.version !== 1) erros.push('version precisa ser 1');
+  if (!Array.isArray(f.steps) || !f.steps.length) erros.push('steps precisa ser uma lista com etapas');
+  (f.steps || []).forEach((s, i) => {
+    const n = `Etapa ${i + 1}`;
+    if (!STEP_TYPES[s.type]) erros.push(`${n}: tipo desconhecido "${s.type}"`);
+    if (s.type === 'checkout') {
+      if (!(Number(s.price) >= 5)) erros.push(`${n}: preço do checkout precisa ser pelo menos R$ 5,00`);
+      if (!Array.isArray(s.bumps) || s.bumps.length > 2) erros.push(`${n}: bumps precisa ser lista com no máximo 2`);
+      (s.bumps || []).forEach(b => { if (!(Number(b.price) > 0)) erros.push(`${n}: bump "${b.label}" sem preço válido`); });
+    }
+    if (s.type === 'album' && !Array.isArray(s.items)) erros.push(`${n}: álbum sem items`);
+    if (s.type === 'buttons' && (!Array.isArray(s.options) || !s.options.length)) erros.push(`${n}: botões sem opções`);
+    for (const k of ['url']) {
+      if (s[k] && !/^https:\/\//.test(s[k]) && !s[k].startsWith('data:')) erros.push(`${n}: link precisa começar com https://`);
+    }
+    if (s.type === 'link' && s.url && !/^https:\/\//.test(s.url)) erros.push(`${n}: URL do botão precisa começar com https://`);
+  });
+  const a = f.appearance || {};
+  if (a.theme && !['glass','light','dark','auto'].includes(a.theme)) erros.push('Tema inválido');
+  return erros;
+}
+
+/* Aparência aplicada de verdade via variáveis CSS no elemento do chat */
+function applyAppearance(phoneEl, appearance) {
+  const a = appearance || {};
+  let theme = a.theme || 'dark';
+  if (theme === 'auto') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  phoneEl.dataset.theme = theme;
+  const padroes = theme === 'light'
+    ? { bg: '#e7dfd3', bubbleBot: '#ffffff', bubbleUser: '#d9fdd3', button: '#128c7e' }
+    : { bg: '#0b141a', bubbleBot: '#202c33', bubbleUser: '#005c4b', button: '#00a884' };
+  phoneEl.style.setProperty('--bg', a.bg || padroes.bg);
+  phoneEl.style.setProperty('--bubble-bot', a.bubbleBot || padroes.bubbleBot);
+  phoneEl.style.setProperty('--bubble-user', a.bubbleUser || padroes.bubbleUser);
+  phoneEl.style.setProperty('--button', a.button || padroes.button);
+}
