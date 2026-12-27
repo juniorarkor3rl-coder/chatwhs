@@ -1,2 +1,4 @@
-/f/* /index.html 200
-/editor /editor.html 200
+# Sem regras de propósito: o html_handling da Cloudflare já serve
+# editor.html em /editor, e o not_found_handling SPA do wrangler.toml
+# já entrega index.html em /f/<endereço>. Regras apontando para
+# destinos .html geram loop de canonicalização (erro 100324).
