@@ -13,6 +13,10 @@ function fecharLightbox() {
   const lb = document.querySelector('#lightbox');
   if (!lb || lb.hidden) return;
   lb.querySelectorAll('video').forEach(v => { try { v.pause(); } catch {} });
+  /* volta o loop de 10s dos vídeos do chat, pausado na ampliação */
+  document.querySelectorAll('video[data-loop10]').forEach(v => {
+    if (v.isConnected) v.play().catch(() => {});
+  });
   lb.hidden = true;
   const body = lb.querySelector('#lightboxBody');
   if (body) body.innerHTML = '';
@@ -30,6 +34,57 @@ function ligarLightbox() {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !lb.hidden) fecharLightbox();
   });
+}
+
+/* ---------- vídeo no chat: loop de 10 segundos ----------
+   Quando o vídeo (limpo) aparece na conversa, toca os primeiros
+   10 segundos e volta ao início, repetindo, sem travar o fluxo.
+   Vídeo mais curto que 10s repete inteiro. Toca mudo (autoplay
+   com som é bloqueado pelo navegador); tocando nele, amplia com
+   som e controles — e a ampliação continua fechando ao terminar
+   a reprodução completa, comportamento separado deste loop.
+   Vídeo borrado/protegido NÃO entra aqui: no chat ele é só a
+   capa borrada, o original nunca vai para o lead. */
+function ligarLoop10s(video) {
+  if (!video || video.dataset.loop10) return;
+  video.dataset.loop10 = '1';
+  video.muted = true;
+  video.defaultMuted = true;
+  video.loop = true; /* mais curto que 10s: repete inteiro */
+  video.playsInline = true;
+  video.autoplay = true;
+  video.preload = 'auto';
+  const tocar = () => { if (video.isConnected) video.play().catch(() => {}); };
+  const voltar = () => {
+    if (video.currentTime >= 10) {
+      try { video.currentTime = 0; } catch {}
+      tocar();
+    }
+  };
+  video.addEventListener('timeupdate', voltar);
+  video.addEventListener('loadedmetadata', tocar);
+  video.addEventListener('canplay', tocar);
+  /* checagem fina para não passar muito dos 10s entre timeupdates;
+     pausa fora da tela e se limpa sozinha ao sair do chat */
+  let observador = null;
+  if (typeof IntersectionObserver !== 'undefined') {
+    observador = new IntersectionObserver(entradas => {
+      for (const e of entradas) {
+        if (e.isIntersecting) tocar();
+        else { try { video.pause(); } catch {} }
+      }
+    }, { threshold: 0.25 });
+    observador.observe(video);
+  }
+  const relogio = setInterval(() => {
+    if (!video.isConnected) {
+      clearInterval(relogio);
+      if (observador) observador.disconnect();
+      return;
+    }
+    voltar();
+  }, 120);
+  tocar();
 }
 
 function createConversation(opts) {
@@ -52,6 +107,12 @@ function createConversation(opts) {
 
   function openLightbox(html, note) {
     ligarLightbox();
+    /* pausa o loop de 10s do chat enquanto a ampliação está aberta;
+       fecharLightbox retoma. A ampliação em si não tem loop: vídeo
+       ampliado toca inteiro e fecha ao terminar. */
+    document.querySelectorAll('video[data-loop10]').forEach(v => {
+      try { v.pause(); } catch {}
+    });
     $('#lightboxBody').innerHTML = html;
     $('#lightboxNote').textContent = note || '';
     $('#lightbox').hidden = false;
@@ -102,7 +163,7 @@ function createConversation(opts) {
           if (!item.url) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
           else if (item.kind === 'video' && blur > 0)
             cell.innerHTML = `<img class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>${stamp()}`;
-          else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" preload="metadata" playsinline></video>${stamp()}`;
+          else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" autoplay muted loop preload="auto" playsinline></video>${stamp()}`;
           else cell.innerHTML = `<img${blur > 0 ? ` class="borrada"${estiloBorrada(blur)}` : ''} src="${esc(item.url)}" alt="">${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}${stamp()}`;
           cell.onclick = () => {
             if (!item.url)
@@ -113,6 +174,8 @@ function createConversation(opts) {
               blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
           };
           album.append(cell);
+          /* vídeo limpo no chat: loop de 10s ao aparecer */
+          if (item.kind === 'video' && blur <= 0) ligarLoop10s(cell.querySelector('video'));
         }
         scroll();
       }
@@ -121,17 +184,23 @@ function createConversation(opts) {
           <div class="media">${step.url
             ? (step.kind === 'video' && step.blur > 0
                ? `<img class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
-               : step.kind === 'video' ? `<video src="${esc(step.url)}" controls preload="metadata" playsinline></video>`
+               : step.kind === 'video' ? `<video src="${esc(step.url)}" autoplay muted loop preload="auto" playsinline></video>`
                : `<img${step.blur > 0 ? ` class="borrada"${estiloBorrada(step.blur)}` : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
             : '<span class="badge">🔒 Protegido</span>'}</div>
           ${step.rating ? `<div class="stars">${'★'.repeat(step.rating)}${'☆'.repeat(5 - step.rating)}</div>` : ''}
           <div class="caption">${esc(step.caption)}</div>
           <div class="author">— ${esc(step.author)}${step.city ? ' · ' + esc(step.city) : ''} ${stamp()}</div></div>`);
         logEvent('depoimento_exibido', step, step.author || '');
+        /* vídeo limpo no chat: loop de 10s ao aparecer; tocando,
+           amplia com som/controles e fecha ao terminar (sem loop) */
+        if (step.kind === 'video' && step.blur <= 0) ligarLoop10s(el.querySelector('video'));
         const media = el.querySelector('.media');
-        if (media && step.url && (step.kind === 'image' || step.blur > 0)) media.onclick = () =>
+        if (media && step.url) media.onclick = () => {
+          if (step.kind === 'video' && step.blur <= 0)
+            return openLightbox(`<video src="${esc(step.url)}" controls autoplay playsinline></video>`, esc(step.caption));
           openLightbox(`<img${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" alt="">`,
             step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
+        };
       }
       else if (step.type === 'buttons') {
         add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
