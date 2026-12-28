@@ -27,6 +27,7 @@ async function edgeFn(name, body) {
     method: 'POST',
     headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };

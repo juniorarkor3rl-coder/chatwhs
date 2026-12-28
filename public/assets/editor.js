@@ -75,7 +75,9 @@ $('#btnNew').onclick = () => { flow = exampleFlow(); slug = ''; published = fals
 const derivadasEmCurso = new Map();
 
 function quadroParaServidor(desenhavel, largura, altura) {
-  const escala = Math.min(1, 960 / Math.max(largura, altura));
+  /* quadro pequeno: a derivada é borrada, não precisa de resolução;
+     quadro grande só pesava a geração no servidor */
+  const escala = Math.min(1, 640 / Math.max(largura, altura));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(largura * escala));
   canvas.height = Math.max(1, Math.round(altura * escala));
@@ -138,20 +140,25 @@ async function ensureDerivatives() {
     if (holder.blurred && (holder.blurredFor === chave || holder.blurredFor === `${url}|${blur}`)) {
       holder.blurredFor = chave; return;
     }
-    if (!derivadasEmCurso.has(chave)) {
-      derivadasEmCurso.set(chave, gerarDerivada(url, kind, blur)
-        .finally(() => derivadasEmCurso.delete(chave)));
-    }
-    jobs.push(derivadasEmCurso.get(chave).then(dataUrl => {
-      holder.blurred = dataUrl; holder.blurredFor = chave; delete holder.blurredError;
-    }).catch(e => {
-      /* falhou: não cacheia a falha (tenta de novo na próxima prévia).
-         Derivada anterior da MESMA mídia continua valendo. */
-      if (!holder.blurredFor?.startsWith(`${url}|`)) {
-        holder.blurred = ''; delete holder.blurredFor;
+    jobs.push(async () => {
+      if (!derivadasEmCurso.has(chave)) {
+        derivadasEmCurso.set(chave, (async () => {
+          try { return await gerarDerivada(url, kind, blur); }
+          catch { await sleep(800); return gerarDerivada(url, kind, blur); }
+        })().finally(() => derivadasEmCurso.delete(chave)));
       }
-      holder.blurredError = e.message;
-    }));
+      try {
+        holder.blurred = await derivadasEmCurso.get(chave);
+        holder.blurredFor = chave; delete holder.blurredError;
+      } catch (e) {
+        /* falhou: não cacheia a falha (tenta de novo na próxima prévia).
+           Derivada anterior da MESMA mídia continua valendo. */
+        if (!holder.blurredFor?.startsWith(`${url}|`)) {
+          holder.blurred = ''; delete holder.blurredFor;
+        }
+        holder.blurredError = e.message;
+      }
+    });
   };
   for (const step of flow.steps) {
     if (step.type === 'photo') pedir(step, step.url, 'image', step.blur || 0);
@@ -160,7 +167,9 @@ async function ensureDerivatives() {
       pedir(item, item.url, item.kind,
         item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0);
   }
-  await Promise.all(jobs);
+  /* uma de cada vez: várias gerações pesadas ao mesmo tempo no
+     servidor faziam a derivada falhar e sobrar só o selo no chat */
+  for (const job of jobs) await job();
 }
 /* quantas mídias protegidas ainda estão sem derivada borrada */
 function derivadasFaltando() {
@@ -723,6 +732,15 @@ async function preview() {
   syncHead();
   applyAppearance($('#phone'), flow.appearance);
   await ensureDerivatives().catch(() => {});
+  /* nunca falhar em silêncio: se a versão borrada não gerou, avisa */
+  const faltam = derivadasFaltando();
+  const aviso = $('#previewWarn');
+  if (aviso) {
+    aviso.hidden = !faltam;
+    aviso.textContent = faltam
+      ? `⚠️ Não consegui gerar a versão borrada de ${faltam} mídia(s) protegida(s) agora — na prévia ela aparece só com o selo 🔒. Toque em ↻ Repetir para tentar de novo.`
+      : '';
+  }
   previewConv.run(visitorFlow());
 }
 $('#btnReplay').onclick = preview;
