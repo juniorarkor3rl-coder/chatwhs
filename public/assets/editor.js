@@ -197,7 +197,7 @@ async function ensureDerivatives() {
     });
   };
   for (const step of flow.steps) {
-    if (step.type === 'photo') pedir(step, step.url, 'image', step.blur || 0);
+    if (step.type === 'photo') pedir(step, step.url, step.kind || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(step.url || '') ? 'video' : 'image'), step.blur || 0);
     if (step.type === 'testimonial') pedir(step, step.url, step.kind, step.blur || 0);
     if (step.type === 'album') for (const item of step.items || [])
       pedir(item, item.url, item.kind,
@@ -477,8 +477,8 @@ function stepEditor(step, i) {
     field('Mensagem se inválido', step.invalidText, 'data-k="invalidText"') +
     field('Mensagem de sucesso ({{telefone}})', step.successText, 'data-k="successText"');
   if (step.type === 'photo') body =
-    field('Link da foto (https)', step.url, 'data-k="url"') +
-    uploadRow('photo', 'Enviar foto(s) do computador', 'image/*', true) +
+    field('Link da foto/vídeo (https)', step.url, 'data-k="url"') +
+    uploadRow('photo', 'Enviar foto(s)/vídeo do computador', 'image/*,video/*', true) +
     `<label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
      ${step.blur > 0 ? '<div class="ok">🔒 Protegida no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente no controle e veja na prévia; salve para valer no link do visitante. O lead nunca recebe o original.</div>' : '<div class="warn">Sem desfoque: o lead vê a foto original. Suba o controle para proteger.</div>'}`;
@@ -648,7 +648,7 @@ function renderTab() {
               }
               return holder;
             };
-            if (step.type === 'photo') { step.url = enviado.url; comDerivada(step); }
+            if (step.type === 'photo') { step.url = enviado.url; step.kind = kind; comDerivada(step); }
             else if (step.type === 'testimonial')
               { step.url = enviado.url; step.kind = kind; comDerivada(step); }
             else if (step.type === 'album') {

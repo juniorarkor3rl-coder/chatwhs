@@ -64,26 +64,19 @@ function ligarLoop10s(video) {
   video.addEventListener('timeupdate', voltar);
   video.addEventListener('loadedmetadata', tocar);
   video.addEventListener('canplay', tocar);
-  /* checagem fina para não passar muito dos 10s entre timeupdates;
-     pausa fora da tela e se limpa sozinha ao sair do chat */
-  let observador = null;
-  if (typeof IntersectionObserver !== 'undefined') {
-    observador = new IntersectionObserver(entradas => {
-      for (const e of entradas) {
-        if (e.isIntersecting) tocar();
-        else { try { video.pause(); } catch {} }
-      }
-    }, { threshold: 0.25 });
-    observador.observe(video);
-  }
+  video.addEventListener('canplaythrough', tocar);
+  /* Vigia do loop (28/12): a versão anterior pausava o vídeo quando
+     menos de 25% dele aparecia na tela — na prévia, com álbum grande
+     e botões abaixo, ele nascia pausado e nunca retomava ("o vídeo
+     ainda continua parado"). Agora nada pausa por visibilidade: o
+     vigia retoma sozinho se o navegador segurar o autoplay, e só
+     respeita a ampliação aberta e a aba escondida. */
   const relogio = setInterval(() => {
-    if (!video.isConnected) {
-      clearInterval(relogio);
-      if (observador) observador.disconnect();
-      return;
-    }
+    if (!video.isConnected) { clearInterval(relogio); return; }
     voltar();
-  }, 120);
+    const lb = document.querySelector('#lightbox');
+    if (video.paused && !document.hidden && (!lb || lb.hidden)) tocar();
+  }, 400);
   tocar();
 }
 
@@ -152,7 +145,12 @@ function createConversation(opts) {
         add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
       }
       else if (step.type === 'photo' || step.type === 'album') {
-        const items = step.type === 'photo' ? [{ url: step.url, kind: 'image' }] : (step.items || []);
+        /* etapa Foto também aceita vídeo: o tipo vem gravado ou da
+           extensão — antes era sempre 'image' e o vídeo virava foto
+           quebrada/parada no chat */
+        const items = step.type === 'photo'
+          ? [{ url: step.url, kind: step.kind || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(step.url || '') ? 'video' : 'image') }]
+          : (step.items || []);
         const album = add(`<div class="album"></div>`);
         for (const item of items) {
           const blur = step.type === 'photo' ? step.blur : (item.kind === 'image' ? step.blurPhoto : step.blurVideo);
