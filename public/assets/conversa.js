@@ -253,14 +253,19 @@ function createConversation(opts) {
         if (step.waitUntilEnd) await sleep(step.durationSec * 1000 / getSpeed());
       }
       else if (step.type === 'progress') {
-        // Barra de progresso: texto acima, animação de 5 a 20s
-        // (duração escolhida no editor) e a conversa segue sozinha.
+        // Barra de progresso nativa (28/12): horizontal, texto acima,
+        // timer ajustável no editor (5 a 20s), cor começando vermelha,
+        // amarela na metade e verde no final. Ao chegar em 100%, o
+        // cadeado abre (desbloqueado), segura um instante para o lead
+        // ver, e só então a conversa segue sozinha.
         const duracao = Math.min(20, Math.max(5, Number(step.durationSec) || 10));
         const el = add(`<div class="progressCard">
           <div class="progressText">${esc(fillVars(step.text))}</div>
-          <div class="track"><div class="fill" style="width:0%;background:hsl(140 85% 42%)"></div></div>
-          <div class="progressPct">0%</div></div>`);
-        const fill = el.querySelector('.fill'), pct = el.querySelector('.progressPct');
+          <div class="track"><div class="fill" style="width:0%;background:hsl(0 85% 45%)"></div></div>
+          <div class="progressFoot"><span class="progressLock" aria-label="Bloqueado">🔒</span>
+          <span class="progressPct" style="color:hsl(0 85% 58%)">0%</span></div></div>`);
+        const fill = el.querySelector('.fill'), pct = el.querySelector('.progressPct'),
+              lock = el.querySelector('.progressLock');
         statusEl.textContent = 'preparando...';
         const totalMs = duracao * 1000 / getSpeed();
         await new Promise(resolve => {
@@ -269,11 +274,11 @@ function createConversation(opts) {
             if (seq !== my) return resolve();
             const frac = Math.min(1, (agora - inicio) / totalMs);
             fill.style.width = (frac * 100) + '%';
-            /* cor conforme avança: verde no começo, amarela na
-               metade (50%) e vermelha no final, transição suave */
+            /* cor conforme avança: vermelha no começo, amarela na
+               metade (50%) e verde no final, transição suave */
             const hue = frac <= 0.5
-              ? 140 - 95 * (frac / 0.5)
-              : 45 - 45 * ((frac - 0.5) / 0.5);
+              ? 45 * (frac / 0.5)
+              : 45 + 95 * ((frac - 0.5) / 0.5);
             fill.style.background = `hsl(${hue} 85% 42%)`;
             pct.style.color = `hsl(${hue} 85% 55%)`;
             pct.textContent = Math.round(frac * 100) + '%';
@@ -282,6 +287,19 @@ function createConversation(opts) {
           };
           requestAnimationFrame(tick);
         });
+        if (seq !== my) return;
+        /* 100%: cadeado aberto = desbloqueado, com destaque verde;
+           segura ~1,4s (na velocidade da prévia) antes de avançar */
+        fill.style.width = '100%';
+        fill.style.background = 'hsl(140 85% 42%)';
+        pct.style.color = 'hsl(140 85% 55%)';
+        pct.textContent = '100%';
+        lock.textContent = '🔓';
+        lock.setAttribute('aria-label', 'Desbloqueado');
+        lock.classList.add('unlocked');
+        el.classList.add('unlocked');
+        scroll();
+        await sleep(1400 / getSpeed());
         if (seq !== my) return;
         statusEl.textContent = 'Online';
         logEvent('progresso_concluido', step, `${duracao}s`);
