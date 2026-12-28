@@ -122,6 +122,22 @@ async function capaDerivada(url, blur) {
   if (!video.videoWidth) throw new Error('vídeo sem imagem');
   return derivadaLocal(video, video.videoWidth, video.videoHeight, blur);
 }
+/* Derivada a partir do ARQUIVO LOCAL, no ato da seleção (27/12, pedido
+   do Fábio: borrado correto logo depois de selecionar as fotos).
+   Não espera upload, não busca a foto de volta pela URL remota e não
+   depende de CORS nem do servidor: a prévia já nasce borrada. */
+async function derivadaDoArquivo(file, blur) {
+  if (!(blur > 0) || !file) return '';
+  const url = URL.createObjectURL(file);
+  try {
+    if (file.type.startsWith('video/')) return await capaDerivada(url, blur);
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      try { return derivadaLocal(bmp, bmp.width, bmp.height, blur); }
+      finally { bmp.close?.(); }
+    } catch { return await fotoDerivada(url, blur); }
+  } finally { URL.revokeObjectURL(url); }
+}
 async function gerarDerivada(url, kind, blur) {
   /* caminho principal: local, no navegador do dono */
   try {
@@ -451,7 +467,9 @@ function stepEditor(step, i) {
   if (step.type === 'album') body =
     uploadRow('album', 'Enviar várias fotos/vídeos de uma vez', 'image/*,video/*', true) +
     ((step.items || []).length ? `<div class="albumThumbs">${step.items.map((item, j) =>
-      `<div class="albumThumb">${item.kind === 'video'
+      `<div class="albumThumb">${(item.kind === 'video' ? step.blurVideo : step.blurPhoto) > 0 && item.blurred
+        ? `<img class="borrada" src="${esc(item.blurred)}" alt=""><span class="thumbLock">🔒</span>`
+        : item.kind === 'video'
         ? `<video src="${esc(item.url)}" preload="metadata" muted playsinline></video>`
         : `<img src="${esc(item.url)}" alt="">`}
         <button type="button" data-remove-item="${j}" title="Remover do álbum">✕</button></div>`).join('')}</div>` : '') +
@@ -546,6 +564,14 @@ function renderTab() {
             return { label, desc, price: Number(String(price).replace(',', '.')) || 0 }; });
           else step[k] = v;
           markUnsaved();
+          /* desfoque: corrigir o borrado na prévia ao mexer no
+             controle, sem esperar soltar, salvar ou reabrir */
+          if (['blur', 'blurPhoto', 'blurVideo'].includes(k)) {
+            const rotulo = input.previousElementSibling?.querySelector('b');
+            if (rotulo) rotulo.textContent = `${v}px`;
+            clearTimeout(el._blurTimer);
+            el._blurTimer = setTimeout(preview, 350);
+          }
         };
         input.onchange = () => { renderTab(); preview(); };
       });
@@ -559,38 +585,80 @@ function renderTab() {
         const botao = el.querySelector(`[data-upload="${chave}"]`);
         if (!files.length || !status) return;
         if (botao) botao.disabled = true;
+        const enviados = [];
+        let virouAlbum = false;
+        /* várias fotos numa etapa Foto: vira álbum já na seleção,
+           agrupado de 2 em 2 no corpo do chat (grade do álbum) */
+        if (step.type === 'photo' && files.length > 1) {
+          const blur = step.blur || 0;
+          delete step.url; delete step.blur; delete step.blurred; delete step.blurredFor;
+          step.type = 'album'; step.items = step.items || [];
+          step.blurPhoto = blur; step.blurVideo = step.blurVideo || blur;
+          virouAlbum = true;
+        }
+        const blurDoArquivo = file => {
+          const kind = file.type.startsWith('video/') ? 'video' : 'image';
+          if (step.type === 'album')
+            return kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0;
+          return step.blur || 0;
+        };
         try {
-          const enviados = [];
           for (let j = 0; j < files.length; j++) {
+            const file = files[j];
             const prefixo = files.length > 1 ? `${j + 1} de ${files.length}: ` : '';
-            enviados.push(await enviarMidia(files[j], msg => { status.textContent = prefixo + msg; }));
+            const blur = blurDoArquivo(file);
+            /* 1) versão borrada nasce do arquivo local, já na seleção */
+            let blurred = '';
+            if (blur > 0) {
+              status.textContent = prefixo + 'gerando a versão borrada...';
+              blurred = await derivadaDoArquivo(file, blur).catch(() => '');
+            }
+            /* 2) envia e guarda o original reduzido */
+            const enviado = await enviarMidia(file,
+              msg => { status.textContent = prefixo + msg; });
+            enviados.push(enviado);
+            /* 3) entra na etapa já com a derivada e a prévia atualiza
+               na hora, arquivo a arquivo, sem esperar salvar */
+            const kind = enviado.kind || (file.type.startsWith('video/') ? 'video' : 'image');
+            const comDerivada = holder => {
+              if (!blurred) { delete holder.blurred; delete holder.blurredFor; }
+              if (blurred) {
+                holder.blurred = blurred;
+                holder.blurredFor = `${enviado.url}|${kind}|${blur}`;
+                delete holder.blurredError;
+              }
+              return holder;
+            };
+            if (step.type === 'photo') { step.url = enviado.url; comDerivada(step); }
+            else if (step.type === 'testimonial')
+              { step.url = enviado.url; step.kind = kind; comDerivada(step); }
+            else if (step.type === 'album') {
+              step.items = step.items || [];
+              step.items.push(comDerivada({ url: enviado.url, kind }));
+            }
+            markUnsaved();
+            preview();
+            status.textContent = prefixo + (blur > 0
+              ? (blurred ? '✓ já aparece borrada na prévia' : '⚠️ enviada, mas a versão borrada falhou agora')
+              : '✓ enviada');
           }
-          let virouAlbum = false;
-          if (step.type === 'photo' && enviados.length === 1) step.url = enviados[0].url;
-          else if (step.type === 'photo') {
-            /* várias fotos de uma vez: a etapa vira álbum, agrupado
-               de 2 em 2 no corpo do chat (grade do álbum) */
-            const blur = step.blur || 0;
-            delete step.url; delete step.blur; delete step.blurred; delete step.blurredFor;
-            step.type = 'album';
-            step.items = enviados.map(e => ({ url: e.url, kind: e.kind }));
-            step.blurPhoto = blur; step.blurVideo = 0;
-            virouAlbum = true;
-          }
-          if (step.type === 'testimonial' && enviados.length)
-            { step.url = enviados[0].url; step.kind = enviados[0].kind; }
-          if (step.type === 'album' && !virouAlbum)
-            enviados.forEach(e => step.items.push({ url: e.url, kind: e.kind }));
-          markUnsaved(); renderTab(); preview();
+          renderTab(); preview();
           const novoStatus = box.querySelector(
             `.step[data-i="${i}"] [data-upload-status]`);
           const totalOriginal = enviados.reduce((s, e) => s + e.originalSize, 0);
           const totalFinal = enviados.reduce((s, e) => s + e.size, 0);
+          const semDerivada = derivadasFaltando();
           if (novoStatus && enviados.length) novoStatus.textContent =
             `✓ ${enviados.length} arquivo(s) enviado(s) e guardado(s) (${fmtTamanho(totalOriginal)} → ${fmtTamanho(totalFinal)})` +
-            `${virouAlbum ? ', agrupados de 2 em 2 no chat' : ''}. Salve o projeto para valer no link do visitante.`;
+            `${virouAlbum ? ', agrupados de 2 em 2 no chat' : ''}` +
+            `${semDerivada ? ` — ⚠️ ${semDerivada} mídia(s) protegida(s) ainda sem versão borrada` : ', já borrado(s) na prévia'}. ` +
+            'Salve o projeto para valer no link do visitante.';
         } catch (err) {
-          status.textContent = '⚠️ ' + err.message;
+          /* o que já entrou fica; prévia reflete o estado real */
+          if (enviados.length) { markUnsaved(); renderTab(); preview(); }
+          const alvo = box.querySelector(`.step[data-i="${i}"] [data-upload-status]`) || status;
+          alvo.textContent = '⚠️ ' + err.message +
+            (enviados.length ? ` (${enviados.length} arquivo(s) já entraram na etapa)` : '');
           if (botao) botao.disabled = false;
         }
       };

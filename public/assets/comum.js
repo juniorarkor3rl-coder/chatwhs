@@ -80,8 +80,11 @@ function newStep(type) {
     text: { text: '' },
     phone: { prompt: 'Me passa seu WhatsApp com DDD:', onlyMobile: true,
       invalidText: 'Número inválido, confere o DDD?', successText: 'Anotado: {{telefone}} ✅' },
-    photo: { url: '', blur: 0 },
-    album: { items: [], blurPhoto: 0, blurVideo: 0 },
+    /* foto/álbum nascem protegidos: selecionar já mostra borrado na
+       prévia (pedido do Fábio); zerar o controle mostra limpo.
+       Depoimento nasce limpo, é prova social. */
+    photo: { url: '', blur: 18 },
+    album: { items: [], blurPhoto: 18, blurVideo: 18 },
     testimonial: { kind: 'image', url: '', caption: '', author: '', city: '', rating: 5, blur: 0 },
     buttons: { text: '', options: [{ label: 'Quero', reply: '' }] },
     link: { text: '', label: 'Abrir', url: 'https://' },
