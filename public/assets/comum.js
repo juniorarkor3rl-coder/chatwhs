@@ -89,7 +89,9 @@ function newStep(type) {
     buttons: { text: '', options: [{ label: 'Quero', reply: '' }] },
     link: { text: '', label: 'Abrir', url: 'https://' },
     timer: { title: 'Oferta vale por', durationSec: 300, waitUntilEnd: false },
-    progress: { text: 'Preparando tudo pra você...', durationSec: 10 },
+    /* modelo 'padrao' é o de sempre; 'desbloqueio' é opcional,
+       escolhido na etapa — fluxo antigo sem o campo segue padrão */
+    progress: { text: 'Preparando tudo pra você...', durationSec: 10, model: 'padrao' },
     checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
   }[type]) };
 }
@@ -134,6 +136,8 @@ function validateFlow(f) {
     if (s.type === 'progress' &&
         !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 5 && Number(s.durationSec) <= 20))
       erros.push(`${n}: duração da barra de progresso precisa ser de 5 a 20 segundos`);
+    if (s.type === 'progress' && s.model && !['padrao', 'desbloqueio'].includes(s.model))
+      erros.push(`${n}: modelo da barra precisa ser "padrao" ou "desbloqueio"`);
     if (s.type === 'album' && !Array.isArray(s.items)) erros.push(`${n}: álbum sem items`);
     if (s.type === 'album') (s.items || []).forEach(item => {
       if (item.url && !/^https:\/\//.test(item.url) && !item.url.startsWith('data:'))
