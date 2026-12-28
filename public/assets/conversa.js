@@ -94,28 +94,8 @@ function createConversation(opts) {
   const estiloBorrada = (blur, zoom = false) => {
     const nivel = Math.min(30, Math.max(0, Number(blur) || 0));
     const px = (nivel * (zoom ? 0.22 : 0.28)).toFixed(1);
-    /* sem transform:scale: a escala cortava as bordas da foto
-       borrada e ela não aparecia completa (28/12) */
-    return ` style="filter:blur(${px}px) saturate(.92)"`;
-  };
-  /* foto única: card na proporção real da mídia (28/12), para ela
-     aparecer completa, sem corte e sem deformar. Foto em pé fica
-     mais estreita e alta (máx. 540px no CSS); deitada, larga. */
-  const ajustarProporcao = cell => {
-    const media = cell.querySelector('img,video');
-    if (!media) return;
-    const aplicar = (w, h) => {
-      if (!w || !h) return;
-      cell.style.setProperty('--midia-ratio', `${w}/${h}`);
-      cell.style.setProperty('--midia-ratio-num', String(w / h));
-    };
-    if (media.tagName === 'IMG') {
-      if (media.complete && media.naturalWidth) aplicar(media.naturalWidth, media.naturalHeight);
-      else media.addEventListener('load', () => aplicar(media.naturalWidth, media.naturalHeight), { once: true });
-    } else {
-      if (media.videoWidth) aplicar(media.videoWidth, media.videoHeight);
-      else media.addEventListener('loadedmetadata', () => aplicar(media.videoWidth, media.videoHeight), { once: true });
-    }
+    const escala = (1 + nivel / 150).toFixed(3);
+    return ` style="filter:blur(${px}px) saturate(.92);transform:scale(${escala})"`;
   };
   const stamp = () => `<time>${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>`;
 
@@ -197,7 +177,6 @@ function createConversation(opts) {
               blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
           };
           album.append(cell);
-          if (items.length === 1) ajustarProporcao(cell);
           /* vídeo limpo no chat: loop de 10s ao aparecer */
           if (item.kind === 'video' && (blur <= 0 || item.protectedVideo)) ligarLoop10s(cell.querySelector('video'));
         }
