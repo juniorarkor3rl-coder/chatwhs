@@ -318,7 +318,7 @@ const uploadRow = (chave, rotulo, accept, multiple = false) =>
      <input type="file" data-upload-file="${chave}" accept="${accept}" ${multiple ? 'multiple' : ''} hidden>
      <span class="uploadStatus" data-upload-status="${chave}"></span>
    </div>
-   <p class="small">Ou arraste o arquivo para esta etapa. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui.</p>`;
+   <p class="small">Ou arraste os arquivos para esta etapa. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui. Várias fotos de uma vez aparecem agrupadas de 2 em 2 no chat.</p>`;
 
 /* ---------- editor de etapas ---------- */
 function stepEditor(step, i) {
@@ -335,12 +335,12 @@ function stepEditor(step, i) {
     field('Mensagem de sucesso ({{telefone}})', step.successText, 'data-k="successText"');
   if (step.type === 'photo') body =
     field('Link da foto (https)', step.url, 'data-k="url"') +
-    uploadRow('photo', 'Enviar foto do computador', 'image/*') +
+    uploadRow('photo', 'Enviar foto(s) do computador', 'image/*', true) +
     `<label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
      ${step.blur > 0 ? '<div class="ok">🔒 Protegida: ao salvar, o servidor gera a versão borrada; o lead nunca recebe o original.</div>' : ''}`;
   if (step.type === 'album') body =
-    uploadRow('album', 'Enviar fotos/vídeos do computador', 'image/*,video/*', true) +
+    uploadRow('album', 'Enviar várias fotos/vídeos de uma vez', 'image/*,video/*', true) +
     ((step.items || []).length ? `<div class="albumThumbs">${step.items.map((item, j) =>
       `<div class="albumThumb">${item.kind === 'video'
         ? `<video src="${esc(item.url)}" preload="metadata" muted playsinline></video>`
@@ -451,19 +451,35 @@ function renderTab() {
         if (!files.length || !status) return;
         if (botao) botao.disabled = true;
         try {
-          let ultimo = null;
+          const enviados = [];
           for (let j = 0; j < files.length; j++) {
             const prefixo = files.length > 1 ? `${j + 1} de ${files.length}: ` : '';
-            ultimo = await enviarMidia(files[j], msg => { status.textContent = prefixo + msg; });
-            if (step.type === 'photo') step.url = ultimo.url;
-            if (step.type === 'testimonial') { step.url = ultimo.url; step.kind = ultimo.kind; }
-            if (step.type === 'album') step.items.push({ url: ultimo.url, kind: ultimo.kind });
+            enviados.push(await enviarMidia(files[j], msg => { status.textContent = prefixo + msg; }));
           }
+          let virouAlbum = false;
+          if (step.type === 'photo' && enviados.length === 1) step.url = enviados[0].url;
+          else if (step.type === 'photo') {
+            /* várias fotos de uma vez: a etapa vira álbum, agrupado
+               de 2 em 2 no corpo do chat (grade do álbum) */
+            const blur = step.blur || 0;
+            delete step.url; delete step.blur; delete step.blurred; delete step.blurredFor;
+            step.type = 'album';
+            step.items = enviados.map(e => ({ url: e.url, kind: e.kind }));
+            step.blurPhoto = blur; step.blurVideo = 0;
+            virouAlbum = true;
+          }
+          if (step.type === 'testimonial' && enviados.length)
+            { step.url = enviados[0].url; step.kind = enviados[0].kind; }
+          if (step.type === 'album' && !virouAlbum)
+            enviados.forEach(e => step.items.push({ url: e.url, kind: e.kind }));
           markUnsaved(); renderTab(); preview();
           const novoStatus = box.querySelector(
-            `.step[data-i="${i}"] [data-upload-status="${chave}"]`);
-          if (novoStatus && ultimo) novoStatus.textContent =
-            `✓ Enviado e guardado (${fmtTamanho(ultimo.originalSize)} → ${fmtTamanho(ultimo.size)}). Salve o projeto para valer no link do visitante.`;
+            `.step[data-i="${i}"] [data-upload-status]`);
+          const totalOriginal = enviados.reduce((s, e) => s + e.originalSize, 0);
+          const totalFinal = enviados.reduce((s, e) => s + e.size, 0);
+          if (novoStatus && enviados.length) novoStatus.textContent =
+            `✓ ${enviados.length} arquivo(s) enviado(s) e guardado(s) (${fmtTamanho(totalOriginal)} → ${fmtTamanho(totalFinal)})` +
+            `${virouAlbum ? ', agrupados de 2 em 2 no chat' : ''}. Salve o projeto para valer no link do visitante.`;
         } catch (err) {
           status.textContent = '⚠️ ' + err.message;
           if (botao) botao.disabled = false;
@@ -487,7 +503,7 @@ function renderTab() {
         e.preventDefault(); el.classList.remove('dragging');
         const chave = botao.dataset.upload;
         let files = [...(e.dataTransfer?.files || [])];
-        if (chave === 'photo') files = files.filter(f => f.type.startsWith('image/')).slice(0, 1);
+        if (chave === 'photo') files = files.filter(f => f.type.startsWith('image/'));
         if (chave === 'testimonial') files = files.slice(0, 1);
         processarArquivos(chave, files);
       };
