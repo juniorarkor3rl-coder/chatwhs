@@ -49,11 +49,22 @@ seus eventos de funil e seu checkout Pix dentro da conversa.
 4. Marcar **Publicado**, salvar e divulgar `.../f/meu-produto`.
 5. Acompanhar abandono por etapa na aba Funil.
 
+A etapa **Animação** traz modelos prontos sem subir vídeo: barra de
+desbloqueio, círculo de desbloqueio, verificação e sucesso, com
+texto e timer ajustável de 3 a 20 segundos; ao concluir, a conversa
+segue sozinha.
+
 ## Mídia enviada do computador
 
-Nas etapas Foto, Álbum e Depoimento, o botão **Enviar do computador**
+Nas etapas Foto e Álbum, o botão **Enviar do computador**
 (ou arrastar o arquivo para a etapa) manda foto/vídeo direto do
-aparelho, sem precisar de link. A foto é reduzida no navegador para
+aparelho, sem precisar de link. Na etapa **Depoimento**, selecionar
+várias fotos/vídeos de uma vez cria um card para cada mídia, com a
+foto disposta e a legenda embaixo dela (nome, cidade e estrelas
+também são de cada card); nada sobe para o Supabase até tocar em
+**Enviar depoimentos para o Supabase**, e depois do envio a legenda
+continua editável no card. No chat, cada depoimento aparece no seu
+card, com a sua legenda correspondente. A foto é reduzida no navegador para
 no máximo 1280px em WebP leve; vídeo até 16 MB vai como está e,
 acima disso, é comprimido no navegador (leva o tempo do vídeo, até
 3 minutos) para caber no celular do lead. Os arquivos ficam no

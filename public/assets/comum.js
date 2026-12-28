@@ -71,7 +71,7 @@ const STEP_TYPES = {
   text: 'Mensagem', phone: 'Telefone (validação)', photo: 'Foto',
   album: 'Álbum fotos/vídeos', testimonial: 'Depoimento',
   buttons: 'Botões de resposta', link: 'Botão de link',
-  timer: 'Temporizador', progress: 'Barra de progresso', checkout: 'Checkout Pix'
+  timer: 'Temporizador', progress: 'Barra de progresso', animation: 'Animação', checkout: 'Checkout Pix'
 };
 
 function newStep(type) {
@@ -85,15 +85,68 @@ function newStep(type) {
        Depoimento nasce limpo, é prova social. */
     photo: { url: '', blur: 18 },
     album: { items: [], blurPhoto: 18, blurVideo: 18 },
-    testimonial: { kind: 'image', url: '', caption: '', author: '', city: '', rating: 5, blur: 0 },
+    testimonial: { kind: 'image', url: '', caption: '', author: '', city: '', rating: 5, blur: 0,
+      items: [{ id: uid(), kind: 'image', url: '', caption: '', author: '', city: '', rating: 5 }] },
     buttons: { text: '', options: [{ label: 'Quero', reply: '' }] },
     link: { text: '', label: 'Abrir', url: 'https://' },
     timer: { title: 'Oferta vale por', durationSec: 300, waitUntilEnd: false },
     /* modelo 'padrao' é o de sempre; 'desbloqueio' é opcional,
        escolhido na etapa — fluxo antigo sem o campo segue padrão */
     progress: { text: 'Preparando tudo pra você...', durationSec: 10, model: 'padrao' },
+    /* etapa só de animações prontas (28/12): ele escolhe o modelo,
+       ajusta o timer e não precisa subir vídeo nenhum */
+    animation: { model: 'barra-desbloqueio', text: 'Desbloqueando...', durationSec: 5 },
     checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
   }[type]) };
+}
+
+/* Depoimento com várias mídias (28/12): cada foto/vídeo é um item com
+   legenda, nome, cidade e estrelas próprios. Fluxo antigo, com os
+   campos soltos na etapa, vira um item só — nada se perde. Os campos
+   antigos continuam espelhando o primeiro item por compatibilidade. */
+function ensureTestimonialItems(step) {
+  if (!Array.isArray(step.items) || !step.items.length) {
+    step.items = [{
+      id: uid(), kind: step.kind || 'image', url: step.url || '',
+      caption: step.caption || '', author: step.author || '',
+      city: step.city || '', rating: step.rating ?? 5,
+      ...(step.blurred ? { blurred: step.blurred, blurredFor: step.blurredFor } : {}),
+      ...(step.blurredVideoUrl ? { blurredVideoUrl: step.blurredVideoUrl,
+        blurredVideoFor: step.blurredVideoFor } : {}),
+      ...(step.poster ? { poster: step.poster } : {}),
+      ...(step.protectedVideo ? { protectedVideo: true } : {}),
+    }];
+  }
+  step.items.forEach(item => {
+    item.id ||= uid();
+    item.kind = item.kind === 'video' ? 'video' : 'image';
+    item.url ||= ''; item.caption ||= ''; item.author ||= ''; item.city ||= '';
+    item.rating = Math.min(5, Math.max(0, Number(item.rating ?? 5) || 0));
+  });
+  syncTestimonialLegacy(step);
+  return step.items;
+}
+function syncTestimonialLegacy(step) {
+  const first = Array.isArray(step.items) ? step.items[0] : null;
+  if (!first) return;
+  step.kind = first.kind; step.url = first.url || '';
+  step.caption = first.caption || ''; step.author = first.author || '';
+  step.city = first.city || ''; step.rating = first.rating ?? 5;
+  if (first.blurred) { step.blurred = first.blurred; step.blurredFor = first.blurredFor; }
+  else { delete step.blurred; delete step.blurredFor; }
+  if (first.blurredVideoUrl) {
+    step.blurredVideoUrl = first.blurredVideoUrl;
+    step.blurredVideoFor = first.blurredVideoFor;
+  } else { delete step.blurredVideoUrl; delete step.blurredVideoFor; }
+  if (first.poster) step.poster = first.poster; else delete step.poster;
+  if (first.protectedVideo) step.protectedVideo = true;
+  else delete step.protectedVideo;
+}
+function testimonialItems(step) {
+  if (Array.isArray(step.items) && step.items.length) return step.items;
+  return [{ kind: step.kind || 'image', url: step.url || '', caption: step.caption || '',
+    author: step.author || '', city: step.city || '', rating: step.rating ?? 5,
+    poster: step.poster || '', protectedVideo: !!step.protectedVideo }];
 }
 
 function exampleFlow() {
@@ -138,6 +191,23 @@ function validateFlow(f) {
       erros.push(`${n}: duração da barra de progresso precisa ser de 5 a 20 segundos`);
     if (s.type === 'progress' && s.model && !['padrao', 'desbloqueio'].includes(s.model))
       erros.push(`${n}: modelo da barra precisa ser "padrao" ou "desbloqueio"`);
+    if (s.type === 'animation' &&
+        !['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso'].includes(s.model))
+      erros.push(`${n}: modelo de animação inválido`);
+    if (s.type === 'animation' &&
+        !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 3 && Number(s.durationSec) <= 20))
+      erros.push(`${n}: duração da animação precisa ser de 3 a 20 segundos`);
+    if (s.type === 'testimonial' && s.items !== undefined && !Array.isArray(s.items))
+      erros.push(`${n}: depoimentos precisam ser uma lista de cards`);
+    if (s.type === 'testimonial') (s.items || []).forEach((item, j) => {
+      if (item.pending) erros.push(`${n}: depoimento ${j + 1} ainda não foi enviado para o Supabase`);
+      if (item.url && !/^https:\/\//.test(item.url) && !item.url.startsWith('data:'))
+        erros.push(`${n}: mídia do depoimento ${j + 1} precisa começar com https://`);
+      if (item.kind && !['image','video'].includes(item.kind))
+        erros.push(`${n}: tipo de mídia inválido no depoimento ${j + 1}`);
+      if (!(Number(item.rating ?? 5) >= 0 && Number(item.rating ?? 5) <= 5))
+        erros.push(`${n}: estrelas do depoimento ${j + 1} precisam ser de 0 a 5`);
+    });
     if (s.type === 'album' && !Array.isArray(s.items)) erros.push(`${n}: álbum sem items`);
     if (s.type === 'album') (s.items || []).forEach(item => {
       if (item.url && !/^https:\/\//.test(item.url) && !item.url.startsWith('data:'))

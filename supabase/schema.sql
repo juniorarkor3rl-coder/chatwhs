@@ -61,11 +61,11 @@ create or replace function public.balao_sanitize_flow(p_data jsonb)
 returns jsonb language plpgsql immutable as $$
 declare
   v_steps jsonb := '[]'::jsonb;
-  v_step jsonb; v_items jsonb; v_item jsonb; v_blur numeric;
+  v_step jsonb; v_items jsonb; v_item jsonb; v_blur numeric; v_first jsonb;
 begin
   for v_step in select value from jsonb_array_elements(coalesce(p_data->'steps','[]'::jsonb))
   loop
-    if v_step->>'type' in ('photo','testimonial')
+    if v_step->>'type' = 'photo'
        and coalesce((v_step->>'blur')::numeric,0) > 0 then
       if v_step->>'kind' = 'video' and coalesce(v_step->>'blurredVideoUrl','') <> '' then
         v_step := jsonb_set(v_step, '{poster}', to_jsonb(coalesce(v_step->>'blurred','')));
@@ -73,6 +73,68 @@ begin
         v_step := jsonb_set(v_step, '{protectedVideo}', 'true'::jsonb);
       else
         v_step := jsonb_set(v_step, '{url}', to_jsonb(coalesce(v_step->>'blurred','')));
+      end if;
+    end if;
+    -- Depoimento com vários cards: cada item leva sua legenda e, com
+    -- blur>0, só a derivada borrada. Item pendente (ainda não enviado
+    -- pelo editor) nunca vai para o visitante. Formato antigo de uma
+    -- mídia só continua funcionando pelos campos soltos da etapa.
+    if v_step->>'type' = 'testimonial' then
+      if jsonb_typeof(v_step->'items') = 'array'
+         and jsonb_array_length(v_step->'items') > 0 then
+        v_items := '[]'::jsonb;
+        for v_item in select value from jsonb_array_elements(v_step->'items')
+        loop
+          if coalesce((v_item->>'pending')::boolean, false) then
+            continue;
+          end if;
+          if coalesce((v_step->>'blur')::numeric,0) > 0 then
+            if v_item->>'kind' = 'video'
+               and coalesce(v_item->>'blurredVideoUrl','') <> '' then
+              v_item := jsonb_set(v_item, '{poster}', to_jsonb(coalesce(v_item->>'blurred','')));
+              v_item := jsonb_set(v_item, '{url}', to_jsonb(v_item->>'blurredVideoUrl'));
+              v_item := jsonb_set(v_item, '{protectedVideo}', 'true'::jsonb);
+            else
+              v_item := jsonb_set(v_item, '{url}', to_jsonb(coalesce(v_item->>'blurred','')));
+              v_item := v_item - 'poster' - 'protectedVideo';
+            end if;
+          end if;
+          v_items := v_items || (v_item - 'blurred' - 'blurredFor'
+                                 - 'blurredVideoUrl' - 'blurredVideoFor'
+                                 - 'pending' - 'localId' - 'fileName');
+        end loop;
+        v_step := jsonb_set(v_step, '{items}', v_items);
+        -- campos antigos espelham o primeiro card já sanitizado
+        v_first := v_items->0;
+        if v_first is not null then
+          v_step := jsonb_set(v_step, '{kind}', to_jsonb(coalesce(v_first->>'kind','image')));
+          v_step := jsonb_set(v_step, '{url}', to_jsonb(coalesce(v_first->>'url','')));
+          v_step := jsonb_set(v_step, '{caption}', to_jsonb(coalesce(v_first->>'caption','')));
+          v_step := jsonb_set(v_step, '{author}', to_jsonb(coalesce(v_first->>'author','')));
+          v_step := jsonb_set(v_step, '{city}', to_jsonb(coalesce(v_first->>'city','')));
+          v_step := jsonb_set(v_step, '{rating}', coalesce(v_first->'rating','5'::jsonb));
+          if coalesce(v_first->>'poster','') <> '' then
+            v_step := jsonb_set(v_step, '{poster}', to_jsonb(v_first->>'poster'));
+          else
+            v_step := v_step - 'poster';
+          end if;
+          if coalesce((v_first->>'protectedVideo')::boolean, false) then
+            v_step := jsonb_set(v_step, '{protectedVideo}', 'true'::jsonb);
+          else
+            v_step := v_step - 'protectedVideo';
+          end if;
+        else
+          v_step := jsonb_set(v_step, '{url}', '""'::jsonb);
+          v_step := v_step - 'poster' - 'protectedVideo';
+        end if;
+      elsif coalesce((v_step->>'blur')::numeric,0) > 0 then
+        if v_step->>'kind' = 'video' and coalesce(v_step->>'blurredVideoUrl','') <> '' then
+          v_step := jsonb_set(v_step, '{poster}', to_jsonb(coalesce(v_step->>'blurred','')));
+          v_step := jsonb_set(v_step, '{url}', to_jsonb(v_step->>'blurredVideoUrl'));
+          v_step := jsonb_set(v_step, '{protectedVideo}', 'true'::jsonb);
+        else
+          v_step := jsonb_set(v_step, '{url}', to_jsonb(coalesce(v_step->>'blurred','')));
+        end if;
       end if;
     end if;
     if v_step->>'type' = 'album' then

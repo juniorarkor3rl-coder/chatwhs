@@ -183,30 +183,39 @@ function createConversation(opts) {
         scroll();
       }
       else if (step.type === 'testimonial') {
-        const el = add(`<div class="testimonial">
-          <div class="media">${step.url
-            ? (step.kind === 'video' && step.blur > 0 && step.protectedVideo
-               ? `<video class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" ${step.poster ? `poster="${esc(step.poster)}"` : ''} autoplay muted loop preload="auto" playsinline></video><span class="badge">🔒 Protegido</span>`
-               : step.kind === 'video' && step.blur > 0
-               ? `<img class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
-               : step.kind === 'video' ? `<video src="${esc(step.url)}" autoplay muted loop preload="auto" playsinline></video>`
-               : `<img${step.blur > 0 ? ` class="borrada"${estiloBorrada(step.blur)}` : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
-            : '<span class="badge">🔒 Protegido</span>'}</div>
-          ${step.rating ? `<div class="stars">${'★'.repeat(step.rating)}${'☆'.repeat(5 - step.rating)}</div>` : ''}
-          <div class="caption">${esc(step.caption)}</div>
-          <div class="author">— ${esc(step.author)}${step.city ? ' · ' + esc(step.city) : ''} ${stamp()}</div></div>`);
-        logEvent('depoimento_exibido', step, step.author || '');
-        /* vídeo limpo no chat: loop de 10s ao aparecer; tocando,
-           amplia com som/controles e fecha ao terminar (sem loop) */
-        if (step.kind === 'video' && (step.blur <= 0 || step.protectedVideo)) ligarLoop10s(el.querySelector('video'));
-        const media = el.querySelector('.media');
-        if (media && step.url) media.onclick = () => {
-          if (step.kind === 'video' && (step.blur <= 0 || step.protectedVideo))
-            return openLightbox(`<video${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" controls autoplay playsinline></video>`,
-              step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
-          openLightbox(`<img${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" alt="">`,
-            step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
-        };
+        /* Vários depoimentos na mesma etapa (28/12): cada foto/vídeo
+           vira seu próprio card, com legenda, nome, cidade e estrelas
+           daquela mídia — nunca mistura a legenda de uma com outra.
+           Depoimento antigo de uma mídia só continua igual. */
+        const items = testimonialItems(step);
+        items.forEach((item, itemIndex) => {
+          const kind = item.kind === 'video' ? 'video' : 'image';
+          const blur = Number(step.blur) || 0;
+          const rating = Math.min(5, Math.max(0, Math.round(Number(item.rating ?? 5) || 0)));
+          const el = add(`<div class="testimonial">
+            <div class="media">${item.url
+              ? (kind === 'video' && blur > 0 && item.protectedVideo
+                 ? `<video class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" ${item.poster ? `poster="${esc(item.poster)}"` : ''} autoplay muted loop preload="auto" playsinline></video><span class="badge">🔒 Protegido</span>`
+                 : kind === 'video' && blur > 0
+                 ? `<img class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
+                 : kind === 'video' ? `<video src="${esc(item.url)}" autoplay muted loop preload="auto" playsinline></video>`
+                 : `<img${blur > 0 ? ` class="borrada"${estiloBorrada(blur)}` : ''} src="${esc(item.url)}" alt="">${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
+              : '<span class="badge">🔒 Protegido</span>'}</div>
+            ${rating ? `<div class="stars">${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}</div>` : ''}
+            ${item.caption ? `<div class="caption">${esc(item.caption)}</div>` : ''}
+            ${(item.author || item.city) ? `<div class="author">— ${esc(item.author)}${item.city ? ' · ' + esc(item.city) : ''} ${stamp()}</div>` : `<div class="author">${stamp()}</div>`}</div>`);
+          logEvent('depoimento_exibido', step, item.author || `depoimento ${itemIndex + 1}`);
+          if (kind === 'video' && (blur <= 0 || item.protectedVideo)) ligarLoop10s(el.querySelector('video'));
+          const media = el.querySelector('.media');
+          if (media && item.url) media.onclick = () => {
+            if (kind === 'video' && (blur <= 0 || item.protectedVideo))
+              return openLightbox(`<video${blur > 0 ? ` class="borradaZoom"${estiloBorrada(blur, true)}` : ''} src="${esc(item.url)}" controls autoplay playsinline></video>`,
+                blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(item.caption));
+            openLightbox(`<img${blur > 0 ? ` class="borradaZoom"${estiloBorrada(blur, true)}` : ''} src="${esc(item.url)}" alt="">`,
+              blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(item.caption));
+          };
+        });
+        scroll();
       }
       else if (step.type === 'buttons') {
         add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);
@@ -313,6 +322,79 @@ function createConversation(opts) {
         }
         statusEl.textContent = 'Online';
         logEvent('progresso_concluido', step, `${duracao}s${desbloqueio ? ' desbloqueio' : ''}`);
+      }
+      else if (step.type === 'animation') {
+        /* Etapa só de animações prontas (28/12): modelo escolhido no
+           editor, timer ajustável, sem subir vídeo. Ao concluir (com
+           uma segurada curta no estado final), o fluxo avança. */
+        const model = ['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso']
+          .includes(step.model) ? step.model : 'barra-desbloqueio';
+        const duracao = Math.min(20, Math.max(3, Number(step.durationSec) || 5));
+        const texto = esc(fillVars(step.text));
+        const circulo = model === 'circulo-desbloqueio' || model === 'sucesso';
+        const el = add(`<div class="animationCard animation-${model}">
+          <div class="animationText">${texto}</div>
+          ${circulo ? `<div class="animationCircleWrap">
+              <svg class="animationCircle" viewBox="0 0 120 120" aria-hidden="true">
+                <circle class="animationTrack" cx="60" cy="60" r="52"></circle>
+                <circle class="animationRing" cx="60" cy="60" r="52"></circle>
+              </svg>
+              <div class="animationCenter"><span class="animationPct">0%</span>
+                <span class="animationIcon" hidden>${model === 'sucesso' ? '✅' : '🔓'}</span></div>
+            </div>`
+          : model === 'verificacao' ? `<div class="animationShieldWrap">
+              <span class="animationPulse"></span><span class="animationPulse p2"></span>
+              <span class="animationShield">🛡️</span></div>
+            <div class="track"><div class="fill" style="width:0%"></div></div>
+            <div class="progressPct">0%</div>`
+          : `<div class="track"><div class="fill" style="width:0%;background:hsl(0 85% 42%)"></div></div>
+            <div class="progressFoot"><span class="progressLock" aria-label="Bloqueado">🔒</span>
+              <span class="progressPct" style="color:hsl(0 85% 58%)">0%</span></div>`}
+        </div>`);
+        const fill = el.querySelector('.fill'), pct = el.querySelector('.animationPct, .progressPct'),
+              ring = el.querySelector('.animationRing'), icon = el.querySelector('.animationIcon'),
+              lock = el.querySelector('.progressLock'), shield = el.querySelector('.animationShield');
+        const circunferencia = 2 * Math.PI * 52;
+        if (ring) {
+          ring.style.strokeDasharray = String(circunferencia);
+          ring.style.strokeDashoffset = String(circunferencia);
+        }
+        statusEl.textContent = 'preparando...';
+        const totalMs = duracao * 1000 / getSpeed();
+        await new Promise(resolve => {
+          const inicio = performance.now();
+          const tick = agora => {
+            if (seq !== my) return resolve();
+            const frac = Math.min(1, (agora - inicio) / totalMs);
+            /* desbloqueio: vermelho -> amarelo (metade) -> verde;
+               verificação/sucesso já nascem em verde */
+            const hue = model === 'verificacao' || model === 'sucesso' ? 140
+              : frac <= 0.5 ? 45 * (frac / 0.5) : 45 + 95 * ((frac - 0.5) / 0.5);
+            if (fill) { fill.style.width = (frac * 100) + '%'; fill.style.background = `hsl(${hue} 85% 42%)`; }
+            if (ring) {
+              ring.style.strokeDashoffset = String(circunferencia * (1 - frac));
+              ring.style.stroke = `hsl(${hue} 85% 45%)`;
+            }
+            if (pct) { pct.textContent = Math.round(frac * 100) + '%'; pct.style.color = `hsl(${hue} 85% 55%)`; }
+            if (frac < 1) requestAnimationFrame(tick);
+            else resolve();
+          };
+          requestAnimationFrame(tick);
+        });
+        if (seq !== my) return;
+        el.classList.add('done');
+        if (lock) {
+          lock.textContent = '🔓';
+          lock.setAttribute('aria-label', 'Desbloqueado');
+          lock.classList.add('unlocked');
+        }
+        if (icon) { icon.hidden = false; if (pct) pct.hidden = true; }
+        if (shield) shield.textContent = '✅';
+        scroll();
+        await sleep(1100 / getSpeed());
+        if (seq !== my) return;
+        statusEl.textContent = 'Online';
+        logEvent('animacao_concluida', step, `${model} ${duracao}s`);
       }
       else if (step.type === 'checkout') {
         await renderCheckout(step, add, my);

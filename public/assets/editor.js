@@ -73,6 +73,10 @@ $('#btnNew').onclick = () => { flow = exampleFlow(); slug = ''; published = fals
    o desfoque no servidor. O lead só recebe a derivada borrada.
    Falha NUNCA fica cacheada: derivada vazia é tentada de novo. */
 const derivadasEmCurso = new Map();
+/* Depoimentos selecionados e ainda NÃO enviados: o arquivo fica só
+   neste navegador, no card, para o Fábio escrever a legenda de cada
+   foto antes de subir para o Supabase. Nada disso entra no fluxo salvo. */
+const depoimentosPendentes = new Map();
 const derivadaMaisRecente = new WeakMap();
 
 /* ALTERNATIVA aplicada em 27/12 após 3 relatos: a derivada borrada é
@@ -280,7 +284,21 @@ async function ensureDerivatives() {
   };
   for (const step of flow.steps) {
     if (step.type === 'photo') pedir(step, step.url, step.kind || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(step.url || '') ? 'video' : 'image'), step.blur || 0);
-    if (step.type === 'testimonial') pedir(step, step.url, step.kind, step.blur || 0);
+    if (step.type === 'testimonial') for (const item of ensureTestimonialItems(step)) {
+      if (item.pending) {
+        const pendente = depoimentosPendentes.get(item.localId);
+        const chave = `pending:${item.localId}|${item.kind}|${step.blur || 0}`;
+        if (pendente && step.blur > 0 && item.blurredFor !== chave) {
+          jobs.push(async () => {
+            try {
+              item.blurred = await derivadaDoArquivo(pendente.file, step.blur);
+              item.blurredFor = chave; delete item.blurredError;
+            } catch (e) { item.blurredError = e.message; }
+            syncTestimonialLegacy(step);
+          });
+        }
+      } else pedir(item, item.url, item.kind, step.blur || 0);
+    }
     if (step.type === 'album') for (const item of step.items || [])
       pedir(item, item.url, item.kind,
         item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0);
@@ -297,8 +315,10 @@ function derivadasFaltando() {
         (kind === 'video' && !holder.blurredVideoUrl))) faltam++;
   };
   for (const step of flow.steps) {
-    if (step.type === 'photo' || step.type === 'testimonial')
+    if (step.type === 'photo')
       conferir(step, step.url, step.blur || 0, step.kind);
+    if (step.type === 'testimonial') for (const item of ensureTestimonialItems(step))
+      if (!item.pending) conferir(item, item.url, step.blur || 0, item.kind);
     if (step.type === 'album') for (const item of step.items || [])
       conferir(item, item.url,
         item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0, item.kind);
@@ -320,7 +340,20 @@ function visitorFlow() {
     }
   };
   for (const step of copy.steps) {
-    if (step.type === 'photo' || step.type === 'testimonial') proteger(step, step.blur || 0);
+    if (step.type === 'photo') proteger(step, step.blur || 0);
+    if (step.type === 'testimonial') {
+      for (const item of ensureTestimonialItems(step)) {
+        if (item.pending && !(step.blur > 0)) {
+          const pendente = depoimentosPendentes.get(item.localId);
+          if (pendente) item.url = pendente.previewUrl;
+        }
+        proteger(item, step.blur || 0);
+        delete item.pending; delete item.localId; delete item.fileName;
+      }
+      /* campos antigos espelham o primeiro card já protegido:
+         o original não vaza nem pelo formato legado */
+      syncTestimonialLegacy(step);
+    }
     if (step.type === 'album') for (const item of step.items || [])
       proteger(item, item.kind === 'image' ? step.blurPhoto : step.blurVideo);
     delete step.blurred; delete step.blurredFor; delete step.blurredError;
@@ -359,6 +392,8 @@ $('#btnSave').onclick = async e => {
   e.target.disabled = false; e.target.textContent = 'Salvar';
 };
 $('#btnExport').onclick = async () => {
+  const errosExport = validateFlow(flow);
+  if (errosExport.length) return alert('Corrija antes de exportar:\n- ' + errosExport.join('\n- '));
   await ensureDerivatives();
   const blob = new Blob([JSON.stringify(flow, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -551,13 +586,13 @@ async function enviarMidia(file, avisar) {
   return { ...data, originalSize: file.size };
 }
 
-const uploadRow = (chave, rotulo, accept, multiple = false) =>
+const uploadRow = (chave, rotulo, accept, multiple = false, nota = '') =>
   `<div class="uploadRow">
      <button type="button" data-upload="${chave}">📁 ${rotulo}</button>
      <input type="file" data-upload-file="${chave}" accept="${accept}" ${multiple ? 'multiple' : ''} hidden>
      <span class="uploadStatus" data-upload-status="${chave}"></span>
    </div>
-   <p class="small">Ou arraste os arquivos para esta etapa. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui. Várias fotos de uma vez aparecem agrupadas de 2 em 2 no chat.</p>`;
+   <p class="small">${nota || 'Ou arraste os arquivos para esta etapa. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui. Várias fotos de uma vez aparecem agrupadas de 2 em 2 no chat.'}</p>`;
 
 /* ---------- editor de etapas ---------- */
 function stepEditor(step, i) {
@@ -593,19 +628,68 @@ function stepEditor(step, i) {
      <label>Desfoque dos vídeos: <b>${step.blurVideo || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blurVideo" value="${step.blurVideo || 0}">
      ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente nos controles e veja na prévia; salve para valer no link do visitante. Vídeo protegido roda borrado em loop de 10s no chat, sem o original ir para o lead.</div>' : '<div class="warn">Sem desfoque: o lead vê as mídias originais. Suba os controles para proteger.</div>'}`;
-  if (step.type === 'testimonial') body =
-    `<label>Tipo de mídia</label><select data-k="kind">
-       <option value="image" ${step.kind === 'image' ? 'selected' : ''}>Foto</option>
-       <option value="video" ${step.kind === 'video' ? 'selected' : ''}>Vídeo</option></select>` +
-    field('Link da foto/vídeo (https)', step.url, 'data-k="url"') +
-    uploadRow('testimonial', 'Enviar foto/vídeo do computador', 'image/*,video/*') +
-    area('Legenda (fala do cliente)', step.caption, 'data-k="caption"') +
-    `<div class="row"><div>${field('Nome', step.author, 'data-k="author"')}</div>
-     <div>${field('Cidade', step.city, 'data-k="city"')}</div>
-     <div>${field('Estrelas (0–5)', step.rating, 'data-k="rating" type="number" min="0" max="5"')}</div></div>
-     <label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
-     <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
-     ${step.blur > 0 ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Veja na prévia e salve para valer no visitante.</div>' : ''}`;
+  if (step.type === 'testimonial') {
+    /* Um card por depoimento (28/12): selecionar 4 fotos cria 4 cards,
+       cada um com a foto disposta e a legenda embaixo dela, editável
+       ANTES de subir para o Supabase — o envio só acontece no botão
+       "Enviar depoimentos". Nome, cidade e estrelas também são de
+       cada card. Depoimento antigo de uma mídia vira o primeiro card. */
+    const items = ensureTestimonialItems(step);
+    const pendentes = items.filter(item => item.pending).length;
+    const card = (item, j) => {
+      const pendente = item.pending ? depoimentosPendentes.get(item.localId) : null;
+      const fonte = pendente?.previewUrl || item.url;
+      const borrado = step.blur > 0 && item.blurred;
+      const previa = borrado
+        ? `<img class="borrada" style="filter:blur(${((step.blur || 0) * 0.28).toFixed(1)}px) saturate(.92)" src="${esc(item.blurred)}" alt=""><span class="thumbLock">🔒</span>`
+        : fonte && item.kind === 'video'
+        ? `<video src="${esc(fonte)}" preload="metadata" muted playsinline></video>`
+        : fonte ? `<img src="${esc(fonte)}" alt="">`
+        : '<div class="testimonialEmpty">Sem foto/vídeo ainda</div>';
+      const estado = item.pending
+        ? '⏳ aguardando envio — escreva a legenda e depois envie'
+        : item.url ? '✓ mídia pronta' : 'adicione a mídia deste depoimento';
+      return `<div class="testimonialCard" data-t-card="${j}">
+        <div class="testimonialCardHead"><b>Depoimento ${j + 1}</b>
+          <span class="small">${estado}</span>
+          <button type="button" data-t-act="up" data-t-i="${j}" title="Subir">↑</button>
+          <button type="button" data-t-act="down" data-t-i="${j}" title="Descer">↓</button>
+          <button type="button" data-t-act="del" data-t-i="${j}" title="Remover este depoimento">🗑</button></div>
+        <div class="testimonialPreview">${previa}</div>
+        <label>Legenda deste depoimento (fala do cliente)</label>
+        <textarea rows="3" data-tk="caption" data-t-i="${j}"
+          placeholder="Ex.: Chegou certinho e funcionou de primeira!">${esc(item.caption)}</textarea>
+        <div class="row"><div><label>Nome</label>
+            <input value="${esc(item.author)}" data-tk="author" data-t-i="${j}"></div>
+          <div><label>Cidade</label>
+            <input value="${esc(item.city)}" data-tk="city" data-t-i="${j}"></div>
+          <div><label>Estrelas (0–5)</label>
+            <input value="${item.rating}" data-tk="rating" data-t-i="${j}" type="number" min="0" max="5"></div></div>
+        <label>Tipo de mídia</label><select data-tk="kind" data-t-i="${j}">
+          <option value="image" ${item.kind === 'image' ? 'selected' : ''}>Foto</option>
+          <option value="video" ${item.kind === 'video' ? 'selected' : ''}>Vídeo</option></select>
+        <label>Link da foto/vídeo (https)</label>
+        <input value="${item.pending ? '' : esc(item.url)}" data-tk="url" data-t-i="${j}"
+          placeholder="${item.pending ? esc(item.fileName || 'arquivo selecionado, ainda não enviado') : 'https://...'}">
+        <div class="uploadRow">
+          <button type="button" data-t-upload="${j}">📁 ${item.url || item.pending ? 'Trocar foto/vídeo' : 'Escolher foto/vídeo'}</button>
+          <input type="file" data-t-file="${j}" accept="image/*,video/*" multiple hidden>
+          <span class="uploadStatus" data-t-status="${j}"></span>
+        </div>
+      </div>`;
+    };
+    body =
+      uploadRow('testimonial', 'Selecionar várias fotos/vídeos de uma vez', 'image/*,video/*', true,
+        'Selecione, por exemplo, as 4 fotos: cada uma entra no seu card abaixo, com a legenda embaixo dela. Nada sobe para o Supabase até você conferir as legendas e tocar em “Enviar depoimentos”. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui.') +
+      `<div class="testimonialCards">${items.map(card).join('')}</div>
+       <button type="button" class="addStep" data-t-add>＋ Adicionar outro depoimento</button>
+       ${pendentes ? `<button type="button" class="primary testimonialSend" data-t-send>
+          Enviar ${pendentes} depoimento(s) para o Supabase</button>
+        <p class="small">Confira a legenda, o nome e as estrelas de cada card antes de enviar. Depois do envio, dá para continuar editando a legenda aqui e salvar o projeto.</p>` : ''}
+       <label>Desfoque protegido (vale para todos os depoimentos): <b>${step.blur || 0}px</b></label>
+       <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
+       ${step.blur > 0 ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Veja na prévia e salve para valer no visitante. O lead nunca recebe o original.</div>' : ''}`;
+  }
   if (step.type === 'buttons') body =
     area('Pergunta', step.text, 'data-k="text"') +
     area('Botões (um por linha: Rótulo | resposta)', step.options.map(o => `${o.label} | ${o.reply}`).join('\n'), 'data-k="optionsText"');
@@ -630,6 +714,19 @@ function stepEditor(step, i) {
      <div class="ok">${step.model === 'desbloqueio'
        ? '🔴→🟡→🟢 Modelo Desbloqueio: enche começando vermelha e terminando verde. No 100%, o cadeado abre 🔓, segura um instante e a conversa segue sozinha.'
        : '🟢→🟡→🔴 Modelo Padrão, o de sempre: enche começando verde e terminando vermelha. Ao chegar em 100%, a conversa segue sozinha para a próxima etapa.'}</div>`;
+  if (step.type === 'animation') body =
+    `<label>Modelo de animação</label><select data-k="model">
+       <option value="barra-desbloqueio" ${step.model === 'barra-desbloqueio' ? 'selected' : ''}>🔓 Barra de desbloqueio — vermelha → amarela → verde + cadeado aberto</option>
+       <option value="circulo-desbloqueio" ${step.model === 'circulo-desbloqueio' ? 'selected' : ''}>⭕ Círculo de desbloqueio — 0 a 100 + cadeado aberto</option>
+       <option value="verificacao" ${step.model === 'verificacao' ? 'selected' : ''}>🛡️ Verificação — escudo pulsando + conferindo</option>
+       <option value="sucesso" ${step.model === 'sucesso' ? 'selected' : ''}>✅ Sucesso — círculo verde com check</option>
+     </select>` +
+    area('Texto da animação', step.text, 'data-k="text"') +
+    `<label>Timer — duração da animação (3 a 20 segundos)</label><select data-k="durationSec">
+       ${Array.from({ length: 18 }, (_, k) => k + 3).map(seg =>
+         `<option value="${seg}" ${Number(step.durationSec) === seg ? 'selected' : ''}>${seg} segundos</option>`).join('')}
+     </select>
+     <div class="ok">Animação pronta, sem subir vídeo: roda na prévia, no Testar e para o visitante, e ao concluir a conversa segue sozinha para a próxima etapa.</div>`;
   if (step.type === 'checkout') body =
     field('Produto', step.product, 'data-k="product"') +
     field('Preço (R$)', step.price, 'data-k="price" type="number" step="0.01" min="0"') +
@@ -663,7 +760,14 @@ function renderTab() {
       const i = Number(el.dataset.i), step = flow.steps[i];
       el.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
         if (b.dataset.act === 'del') flow.steps.splice(i, 1);
-        if (b.dataset.act === 'dup') flow.steps.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(step)), id: uid() });
+        if (b.dataset.act === 'dup') {
+          const copia = { ...JSON.parse(JSON.stringify(step)), id: uid() };
+          (copia.items || []).forEach(item => {
+            item.id = uid();
+            if (item.pending) { delete item.pending; delete item.localId; delete item.fileName; item.url = ''; }
+          });
+          flow.steps.splice(i + 1, 0, copia);
+        }
         if (b.dataset.act === 'up' && i > 0) [flow.steps[i - 1], flow.steps[i]] = [flow.steps[i], flow.steps[i - 1]];
         if (b.dataset.act === 'down' && i < flow.steps.length - 1) [flow.steps[i + 1], flow.steps[i]] = [flow.steps[i], flow.steps[i + 1]];
         renderTab(); preview();
@@ -701,8 +805,191 @@ function renderTab() {
         step.items.splice(Number(b.dataset.removeItem), 1);
         markUnsaved(); renderTab(); preview();
       });
+
+      /* ----- depoimentos: um card por mídia, legenda antes do envio ----- */
+      const statusDoCard = j => box.querySelector(
+        `.step[data-i="${i}"] [data-t-status="${j}"]`);
+      const selecionarDepoimentos = (files, substituir = null) => {
+        const aceitos = files.filter(f =>
+          f.type.startsWith('image/') || f.type.startsWith('video/'));
+        if (!aceitos.length) {
+          const status = el.querySelector('[data-upload-status="testimonial"]');
+          if (status) status.textContent = '⚠️ Envie foto (JPG, PNG, WebP, GIF) ou vídeo (MP4, WebM, MOV).';
+          return;
+        }
+        const items = ensureTestimonialItems(step);
+        const unicoVazio = substituir === null && items.length === 1 &&
+          !items[0].url && !items[0].pending && !items[0].caption &&
+          !items[0].author && !items[0].city;
+        const criados = [];
+        aceitos.forEach((file, ordem) => {
+          const localId = uid();
+          const novo = {
+            id: uid(), kind: file.type.startsWith('video/') ? 'video' : 'image',
+            url: '', caption: '', author: '', city: '', rating: 5,
+            pending: true, localId, fileName: file.name,
+          };
+          depoimentosPendentes.set(localId, { file, previewUrl: URL.createObjectURL(file) });
+          if (ordem === 0 && substituir !== null && items[substituir]) {
+            const antigo = items[substituir];
+            if (antigo.pending) {
+              const pendente = depoimentosPendentes.get(antigo.localId);
+              if (pendente) URL.revokeObjectURL(pendente.previewUrl);
+              depoimentosPendentes.delete(antigo.localId);
+            }
+            /* trocar a mídia não apaga a legenda já escrita */
+            Object.assign(novo, { id: antigo.id, caption: antigo.caption,
+              author: antigo.author, city: antigo.city, rating: antigo.rating });
+            items[substituir] = novo;
+          } else if (ordem === 0 && unicoVazio) items[0] = novo;
+          else items.push(novo);
+          criados.push(novo);
+        });
+        syncTestimonialLegacy(step);
+        markUnsaved(); renderTab(); preview();
+        /* versão borrada nasce do arquivo local, ainda sem subir nada */
+        if (step.blur > 0) criados.forEach(async item => {
+          const pendente = depoimentosPendentes.get(item.localId);
+          if (!pendente) return;
+          try {
+            item.blurred = await derivadaDoArquivo(pendente.file, step.blur);
+            item.blurredFor = `pending:${item.localId}|${item.kind}|${step.blur}`;
+            delete item.blurredError;
+            syncTestimonialLegacy(step); preview();
+            const j = ensureTestimonialItems(step).indexOf(item);
+            const cardEl = box.querySelector(`.step[data-i="${i}"] [data-t-card="${j}"] .testimonialPreview`);
+            if (cardEl && item.blurred)
+              cardEl.innerHTML = `<img class="borrada" style="filter:blur(${((step.blur || 0) * 0.28).toFixed(1)}px) saturate(.92)" src="${esc(item.blurred)}" alt=""><span class="thumbLock">🔒</span>`;
+          } catch (e) { item.blurredError = e.message; }
+        });
+      };
+      const enviarDepoimentosPendentes = async botaoEnviar => {
+        const items = ensureTestimonialItems(step);
+        const fila = items.filter(item => item.pending);
+        if (!fila.length) return;
+        if (botaoEnviar) { botaoEnviar.disabled = true; botaoEnviar.textContent = 'Enviando depoimentos...'; }
+        let enviados = 0, original = 0, final = 0;
+        const falhas = [];
+        for (const item of fila) {
+          const pendente = depoimentosPendentes.get(item.localId);
+          const j = items.indexOf(item);
+          const avisar = msg => { const st = statusDoCard(j); if (st) st.textContent = msg; };
+          if (!pendente) { falhas.push(`depoimento ${j + 1}: selecione o arquivo de novo`); continue; }
+          try {
+            const blur = step.blur || 0;
+            let blurred = item.blurred || '';
+            if (blur > 0 && item.blurredFor !== `pending:${item.localId}|${item.kind}|${blur}`) {
+              avisar('gerando a versão borrada...');
+              blurred = await derivadaDoArquivo(pendente.file, blur).catch(() => '');
+            }
+            const enviado = await enviarMidia(pendente.file, avisar);
+            const kind = enviado.kind || item.kind;
+            let blurredVideoUrl = '';
+            if (kind === 'video' && blur > 0) {
+              avisar('gerando vídeo borrado...');
+              const localUrl = URL.createObjectURL(pendente.file);
+              try {
+                blurredVideoUrl = await gerarVideoBorrado(localUrl, blur, avisar);
+              } catch { blurredVideoUrl = ''; }
+              finally { URL.revokeObjectURL(localUrl); }
+            }
+            /* legenda/nome/cidade/estrelas escritos no card ficam intactos */
+            item.url = enviado.url; item.kind = kind;
+            delete item.pending; delete item.fileName;
+            if (blurred) {
+              item.blurred = blurred;
+              item.blurredFor = `${enviado.url}|${kind}|${blur}`;
+              delete item.blurredError;
+            } else { delete item.blurred; delete item.blurredFor; }
+            if (blurredVideoUrl) {
+              item.blurredVideoUrl = blurredVideoUrl;
+              item.blurredVideoFor = `${enviado.url}|${kind}|${blur}`;
+            } else { delete item.blurredVideoUrl; delete item.blurredVideoFor; }
+            URL.revokeObjectURL(pendente.previewUrl);
+            depoimentosPendentes.delete(item.localId);
+            delete item.localId;
+            enviados++; original += enviado.originalSize; final += enviado.size;
+            syncTestimonialLegacy(step); markUnsaved(); preview();
+            avisar('✓ enviado e guardado no Supabase');
+          } catch (err) {
+            falhas.push(`depoimento ${j + 1}: ${err.message}`);
+            avisar('⚠️ ' + err.message);
+          }
+        }
+        renderTab(); preview();
+        const status = box.querySelector(`.step[data-i="${i}"] [data-upload-status="testimonial"]`);
+        if (status) status.textContent =
+          (enviados ? `✓ ${enviados} depoimento(s) enviado(s) (${fmtTamanho(original)} → ${fmtTamanho(final)}), cada um com sua legenda. Salve o projeto para valer no link do visitante.` : '') +
+          (falhas.length ? ` ⚠️ Não enviado(s): ${falhas.join('; ')}` : '');
+      };
+      if (step.type === 'testimonial') {
+        el.querySelectorAll('[data-tk]').forEach(input => {
+          input.oninput = () => {
+            const items = ensureTestimonialItems(step);
+            const item = items[Number(input.dataset.tI)];
+            if (!item) return;
+            const k = input.dataset.tk;
+            if (k === 'url' && item.pending && input.value.trim()) {
+              const pendente = depoimentosPendentes.get(item.localId);
+              if (pendente) URL.revokeObjectURL(pendente.previewUrl);
+              depoimentosPendentes.delete(item.localId);
+              delete item.pending; delete item.localId; delete item.fileName;
+              delete item.blurred; delete item.blurredFor;
+              delete item.blurredVideoUrl; delete item.blurredVideoFor;
+            }
+            item[k] = k === 'rating' ? Number(input.value) : input.value;
+            if (k === 'url')
+              item.kind = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(item.url) ? 'video' : 'image';
+            syncTestimonialLegacy(step); markUnsaved();
+            clearTimeout(el._testimonialTimer);
+            el._testimonialTimer = setTimeout(preview, 450);
+          };
+          /* sem renderTab ao sair do campo: trocar o DOM aqui
+             engoliria o clique seguinte em "Enviar depoimentos" */
+          input.onchange = () => { if (input.dataset.tk === 'kind') renderTab(); preview(); };
+        });
+        el.querySelectorAll('[data-t-act]').forEach(b => b.onclick = () => {
+          const items = ensureTestimonialItems(step);
+          const j = Number(b.dataset.tI);
+          if (b.dataset.tAct === 'del') {
+            const [removido] = items.splice(j, 1);
+            if (removido?.pending) {
+              const pendente = depoimentosPendentes.get(removido.localId);
+              if (pendente) URL.revokeObjectURL(pendente.previewUrl);
+              depoimentosPendentes.delete(removido.localId);
+            }
+            if (!items.length) items.push({ id: uid(), kind: 'image', url: '',
+              caption: '', author: '', city: '', rating: 5 });
+          }
+          if (b.dataset.tAct === 'up' && j > 0) [items[j - 1], items[j]] = [items[j], items[j - 1]];
+          if (b.dataset.tAct === 'down' && j < items.length - 1)
+            [items[j + 1], items[j]] = [items[j], items[j + 1]];
+          syncTestimonialLegacy(step); markUnsaved(); renderTab(); preview();
+        });
+        const btnAdd = el.querySelector('[data-t-add]');
+        if (btnAdd) btnAdd.onclick = () => {
+          ensureTestimonialItems(step).push({ id: uid(), kind: 'image', url: '',
+            caption: '', author: '', city: '', rating: 5 });
+          syncTestimonialLegacy(step); markUnsaved(); renderTab(); preview();
+        };
+        const btnSend = el.querySelector('[data-t-send]');
+        if (btnSend) btnSend.onclick = () => enviarDepoimentosPendentes(btnSend);
+        el.querySelectorAll('[data-t-upload]').forEach(botao => {
+          const j = Number(botao.dataset.tUpload);
+          const input = el.querySelector(`[data-t-file="${j}"]`);
+          botao.onclick = () => input.click();
+          input.onchange = () => {
+            selecionarDepoimentos([...input.files], j);
+            input.value = '';
+          };
+        });
+        el.querySelectorAll('.testimonialPreview video').forEach(v => ligarLoop10s(v));
+      }
       /* envio de foto/vídeo do computador (botão ou arrastar) */
       const processarArquivos = async (chave, files) => {
+        /* depoimento: selecionar só monta os cards com legenda;
+           subir para o Supabase é no botão "Enviar depoimentos" */
+        if (step.type === 'testimonial') { selecionarDepoimentos(files); return; }
         const status = el.querySelector(`[data-upload-status="${chave}"]`);
         const botao = el.querySelector(`[data-upload="${chave}"]`);
         if (!files.length || !status) return;
@@ -819,7 +1106,6 @@ function renderTab() {
         const chave = botao.dataset.upload;
         let files = [...(e.dataTransfer?.files || [])];
         if (chave === 'photo') files = files.filter(f => f.type.startsWith('image/'));
-        if (chave === 'testimonial') files = files.slice(0, 1);
         processarArquivos(chave, files);
       };
     });
