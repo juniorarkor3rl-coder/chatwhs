@@ -10,6 +10,16 @@ function createConversation(opts) {
   const getSpeed = () => Math.max(0.1, Number(typeof opts.speed === 'function' ? opts.speed() : opts.speed) || 1);
   let seq = 0, vars = {}, pendingPhone = null, flow = null;
   const fillVars = s => String(s || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] || '');
+  /* desfoque da exibição proporcional ao controle (27/12): antes o
+     CSS somava 14px fixos e aliviar o controle não aliviava a tela.
+     A derivada já vem borrada no nível escolhido; aqui entra só um
+     reforço proporcional para suavizar a miniatura degradada. */
+  const estiloBorrada = (blur, zoom = false) => {
+    const nivel = Math.min(30, Math.max(0, Number(blur) || 0));
+    const px = (nivel * (zoom ? 0.22 : 0.28)).toFixed(1);
+    const escala = (1 + nivel / 150).toFixed(3);
+    return ` style="filter:blur(${px}px) saturate(.92);transform:scale(${escala})"`;
+  };
   const stamp = () => `<time>${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>`;
 
   function openLightbox(html, note) {
@@ -56,15 +66,15 @@ function createConversation(opts) {
              Ela aparece borrada no chat e amplia borrada ao tocar. */
           if (!item.url) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
           else if (item.kind === 'video' && blur > 0)
-            cell.innerHTML = `<img class="borrada" src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>${stamp()}`;
+            cell.innerHTML = `<img class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>${stamp()}`;
           else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" preload="metadata" playsinline></video>${stamp()}`;
-          else cell.innerHTML = `<img${blur > 0 ? ' class="borrada"' : ''} src="${esc(item.url)}" alt="">${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}${stamp()}`;
+          else cell.innerHTML = `<img${blur > 0 ? ` class="borrada"${estiloBorrada(blur)}` : ''} src="${esc(item.url)}" alt="">${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}${stamp()}`;
           cell.onclick = () => {
             if (!item.url)
               return openLightbox('<div style="font-size:64px">🔒</div>', 'Conteúdo protegido. O original não foi enviado.');
             if (item.kind === 'video' && blur <= 0)
               return openLightbox(`<video src="${esc(item.url)}" controls autoplay playsinline></video>`, '');
-            openLightbox(`<img${blur > 0 ? ' class="borradaZoom"' : ''} src="${esc(item.url)}" alt="">`,
+            openLightbox(`<img${blur > 0 ? ` class="borradaZoom"${estiloBorrada(blur, true)}` : ''} src="${esc(item.url)}" alt="">`,
               blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
           };
           album.append(cell);
@@ -75,9 +85,9 @@ function createConversation(opts) {
         const el = add(`<div class="testimonial">
           <div class="media">${step.url
             ? (step.kind === 'video' && step.blur > 0
-               ? `<img class="borrada" src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
+               ? `<img class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
                : step.kind === 'video' ? `<video src="${esc(step.url)}" controls preload="metadata" playsinline></video>`
-               : `<img${step.blur > 0 ? ' class="borrada"' : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
+               : `<img${step.blur > 0 ? ` class="borrada"${estiloBorrada(step.blur)}` : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
             : '<span class="badge">🔒 Protegido</span>'}</div>
           ${step.rating ? `<div class="stars">${'★'.repeat(step.rating)}${'☆'.repeat(5 - step.rating)}</div>` : ''}
           <div class="caption">${esc(step.caption)}</div>
@@ -85,7 +95,7 @@ function createConversation(opts) {
         logEvent('depoimento_exibido', step, step.author || '');
         const media = el.querySelector('.media');
         if (media && step.url && (step.kind === 'image' || step.blur > 0)) media.onclick = () =>
-          openLightbox(`<img${step.blur > 0 ? ' class="borradaZoom"' : ''} src="${esc(step.url)}" alt="">`,
+          openLightbox(`<img${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" alt="">`,
             step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
       }
       else if (step.type === 'buttons') {

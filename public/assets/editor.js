@@ -73,6 +73,7 @@ $('#btnNew').onclick = () => { flow = exampleFlow(); slug = ''; published = fals
    o desfoque no servidor. O lead só recebe a derivada borrada.
    Falha NUNCA fica cacheada: derivada vazia é tentada de novo. */
 const derivadasEmCurso = new Map();
+const derivadaMaisRecente = new WeakMap();
 
 /* ALTERNATIVA aplicada em 27/12 após 3 relatos: a derivada borrada é
    gerada AQUI, no navegador do editor, sem depender da função do
@@ -83,7 +84,15 @@ const derivadasEmCurso = new Map();
    recebe (a RPC pública troca a URL original por ela). */
 function derivadaLocal(desenhavel, largura, altura, blur) {
   const mini = document.createElement('canvas');
-  const alvoMini = Math.max(16, 56 - Math.min(30, Number(blur) || 12));
+  /* Proporcional de verdade (27/12): aliviar o controle precisa
+     aliviar a derivada. Antes a miniatura ia só de 55px (blur 1) a
+     26px (blur 30) e o CSS somava 14px fixos — arrastar de 18 para
+     5 quase não mudava nada na tela. Agora: blur 1 ≈ 219px de
+     miniatura, 5 ≈ 152, 10 ≈ 97, 18 ≈ 47, 30 ≈ 16. A derivada
+     continua degradada de forma irreversível (nunca é o original),
+     só que no nível que o dono escolheu no controle. */
+  const nivel = Math.min(30, Math.max(1, Number(blur) || 12));
+  const alvoMini = Math.max(16, Math.round(240 * Math.exp(-nivel / 11)));
   const escalaMini = Math.min(1, alvoMini / Math.max(largura, altura));
   mini.width = Math.max(8, Math.round(largura * escalaMini));
   mini.height = Math.max(8, Math.round(altura * escalaMini));
@@ -94,7 +103,7 @@ function derivadaLocal(desenhavel, largura, altura, blur) {
   saida.height = Math.max(24, Math.round(altura * escalaSaida));
   const ctx = saida.getContext('2d');
   ctx.imageSmoothingEnabled = true;
-  try { ctx.filter = `blur(${Math.max(4, Math.min(16, (Number(blur) || 12) * 0.7))}px)`; } catch {}
+  try { ctx.filter = `blur(${(nivel * 0.55).toFixed(1)}px)`; } catch {}
   ctx.drawImage(mini, -12, -12, saida.width + 24, saida.height + 24);
   return saida.toDataURL('image/jpeg', 0.62);
 }
@@ -158,6 +167,8 @@ async function ensureDerivatives() {
     if (holder.blurred && (holder.blurredFor === chave || holder.blurredFor === `${url}|${blur}`)) {
       holder.blurredFor = chave; return;
     }
+    const pedido = (derivadaMaisRecente.get(holder) || 0) + 1;
+    derivadaMaisRecente.set(holder, pedido);
     jobs.push(async () => {
       if (!derivadasEmCurso.has(chave)) {
         derivadasEmCurso.set(chave, (async () => {
@@ -166,9 +177,14 @@ async function ensureDerivatives() {
         })().finally(() => derivadasEmCurso.delete(chave)));
       }
       try {
-        holder.blurred = await derivadasEmCurso.get(chave);
+        const pronta = await derivadasEmCurso.get(chave);
+        /* arrastou o controle de novo enquanto gerava: só o pedido
+           mais recente grava, para o nível antigo não voltar por cima */
+        if (derivadaMaisRecente.get(holder) !== pedido) return;
+        holder.blurred = pronta;
         holder.blurredFor = chave; delete holder.blurredError;
       } catch (e) {
+        if (derivadaMaisRecente.get(holder) !== pedido) return;
         /* falhou: não cacheia a falha (tenta de novo na próxima prévia).
            Derivada anterior da MESMA mídia continua valendo. */
         if (!holder.blurredFor?.startsWith(`${url}|`)) {
@@ -463,12 +479,12 @@ function stepEditor(step, i) {
     uploadRow('photo', 'Enviar foto(s) do computador', 'image/*', true) +
     `<label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
-     ${step.blur > 0 ? '<div class="ok">🔒 Protegida: aparece borrada no chat e amplia borrada; o lead nunca recebe o original.</div>' : ''}`;
+     ${step.blur > 0 ? '<div class="ok">🔒 Protegida no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente no controle e veja na prévia; salve para valer no link do visitante. O lead nunca recebe o original.</div>' : '<div class="warn">Sem desfoque: o lead vê a foto original. Suba o controle para proteger.</div>'}`;
   if (step.type === 'album') body =
     uploadRow('album', 'Enviar várias fotos/vídeos de uma vez', 'image/*,video/*', true) +
     ((step.items || []).length ? `<div class="albumThumbs">${step.items.map((item, j) =>
       `<div class="albumThumb">${(item.kind === 'video' ? step.blurVideo : step.blurPhoto) > 0 && item.blurred
-        ? `<img class="borrada" src="${esc(item.blurred)}" alt=""><span class="thumbLock">🔒</span>`
+        ? `<img class="borrada" style="filter:blur(${(((item.kind === 'video' ? step.blurVideo : step.blurPhoto) || 0) * 0.28).toFixed(1)}px) saturate(.92)" src="${esc(item.blurred)}" alt=""><span class="thumbLock">🔒</span>`
         : item.kind === 'video'
         ? `<video src="${esc(item.url)}" preload="metadata" muted playsinline></video>`
         : `<img src="${esc(item.url)}" alt="">`}
@@ -478,7 +494,7 @@ function stepEditor(step, i) {
      <input type="range" min="0" max="30" data-k="blurPhoto" value="${step.blurPhoto || 0}">
      <label>Desfoque dos vídeos: <b>${step.blurVideo || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blurVideo" value="${step.blurVideo || 0}">
-     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido: foto aparece borrada no chat; vídeo vira capa borrada, sem reproduzir. Tocando, amplia borrado.</div>' : ''}`;
+     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente nos controles e veja na prévia; salve para valer no link do visitante. Vídeo vira capa borrada, sem reproduzir.</div>' : '<div class="warn">Sem desfoque: o lead vê as mídias originais. Suba os controles para proteger.</div>'}`;
   if (step.type === 'testimonial') body =
     `<label>Tipo de mídia</label><select data-k="kind">
        <option value="image" ${step.kind === 'image' ? 'selected' : ''}>Foto</option>
@@ -490,7 +506,8 @@ function stepEditor(step, i) {
      <div>${field('Cidade', step.city, 'data-k="city"')}</div>
      <div>${field('Estrelas (0–5)', step.rating, 'data-k="rating" type="number" min="0" max="5"')}</div></div>
      <label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
-     <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">`;
+     <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
+     ${step.blur > 0 ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Veja na prévia e salve para valer no visitante.</div>' : ''}`;
   if (step.type === 'buttons') body =
     area('Pergunta', step.text, 'data-k="text"') +
     area('Botões (um por linha: Rótulo | resposta)', step.options.map(o => `${o.label} | ${o.reply}`).join('\n'), 'data-k="optionsText"');
