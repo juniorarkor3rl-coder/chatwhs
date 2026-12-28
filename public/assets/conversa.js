@@ -132,7 +132,7 @@ function createConversation(opts) {
         const duracao = Math.min(20, Math.max(5, Number(step.durationSec) || 10));
         const el = add(`<div class="progressCard">
           <div class="progressText">${esc(fillVars(step.text))}</div>
-          <div class="track"><div class="fill" style="width:0%"></div></div>
+          <div class="track"><div class="fill" style="width:0%;background:hsl(140 85% 42%)"></div></div>
           <div class="progressPct">0%</div></div>`);
         const fill = el.querySelector('.fill'), pct = el.querySelector('.progressPct');
         statusEl.textContent = 'preparando...';
@@ -143,6 +143,13 @@ function createConversation(opts) {
             if (seq !== my) return resolve();
             const frac = Math.min(1, (agora - inicio) / totalMs);
             fill.style.width = (frac * 100) + '%';
+            /* cor conforme avança: verde no começo, amarela na
+               metade (50%) e vermelha no final, transição suave */
+            const hue = frac <= 0.5
+              ? 140 - 95 * (frac / 0.5)
+              : 45 - 45 * ((frac - 0.5) / 0.5);
+            fill.style.background = `hsl(${hue} 85% 42%)`;
+            pct.style.color = `hsl(${hue} 85% 55%)`;
             pct.textContent = Math.round(frac * 100) + '%';
             if (frac < 1) requestAnimationFrame(tick);
             else resolve();
