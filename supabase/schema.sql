@@ -292,3 +292,17 @@ grant execute on function public.balao_set_cloudpag_transaction(text,text,text,t
 grant execute on function public.balao_set_order_gateway(text,text) to service_role;
 grant execute on function public.balao_mark_order_paid(text) to service_role;
 grant execute on function public.balao_mark_order_refunded(text,text) to service_role;
+
+-- ---------- mídia enviada do computador ----------
+-- Bucket próprio do Balão para fotos/vídeos enviados pelo editor.
+-- Escrita só pela Edge Function balao-media-upload (senha do admin,
+-- service_role); leitura pelo link direto, como as fotos de avaliação
+-- das lojas. O fluxo guarda só a URL. Mídia com blur>0 continua
+-- protegida: a RPC pública entrega só a derivada borrada.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('balao-media', 'balao-media', true, 31457280,
+        array['image/jpeg','image/png','image/webp','image/gif',
+              'video/mp4','video/webm','video/quicktime','video/x-m4v'])
+on conflict (id) do update
+  set public = true, file_size_limit = 31457280,
+      allowed_mime_types = excluded.allowed_mime_types;

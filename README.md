@@ -48,3 +48,16 @@ seus eventos de funil e seu checkout Pix dentro da conversa.
    Testar (eventos marcados como teste).
 4. Marcar **Publicado**, salvar e divulgar `.../f/meu-produto`.
 5. Acompanhar abandono por etapa na aba Funil.
+
+## Mídia enviada do computador
+
+Nas etapas Foto, Álbum e Depoimento, o botão **Enviar do computador**
+(ou arrastar o arquivo para a etapa) manda foto/vídeo direto do
+aparelho, sem precisar de link. A foto é reduzida no navegador para
+no máximo 1280px em WebP leve; vídeo até 16 MB vai como está e,
+acima disso, é comprimido no navegador (leva o tempo do vídeo, até
+3 minutos) para caber no celular do lead. Os arquivos ficam no
+bucket `balao-media` do Supabase Storage, com escrita só pela função
+`balao-media-upload` após conferir a senha do admin; o fluxo guarda
+só a URL. O campo de link continua funcionando, e mídia com desfoque
+segue protegida: o visitante recebe só a derivada borrada.

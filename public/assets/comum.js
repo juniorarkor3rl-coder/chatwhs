@@ -131,6 +131,10 @@ function validateFlow(f) {
         !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 5 && Number(s.durationSec) <= 20))
       erros.push(`${n}: duração da barra de progresso precisa ser de 5 a 20 segundos`);
     if (s.type === 'album' && !Array.isArray(s.items)) erros.push(`${n}: álbum sem items`);
+    if (s.type === 'album') (s.items || []).forEach(item => {
+      if (item.url && !/^https:\/\//.test(item.url) && !item.url.startsWith('data:'))
+        erros.push(`${n}: mídia do álbum precisa começar com https://`);
+    });
     if (s.type === 'buttons' && (!Array.isArray(s.options) || !s.options.length)) erros.push(`${n}: botões sem opções`);
     for (const k of ['url']) {
       if (s[k] && !/^https:\/\//.test(s[k]) && !s[k].startsWith('data:')) erros.push(`${n}: link precisa começar com https://`);

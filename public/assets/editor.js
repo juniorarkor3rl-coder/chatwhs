@@ -164,6 +164,162 @@ async function processarFotoPerfil(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ---------- envio de foto/vídeo do computador ----------
+   Reduz no navegador antes de enviar e guarda no bucket próprio
+   balao-media (função balao-media-upload, escrita só com a senha).
+   O fluxo guarda só a URL. Foto: máx. 1280px, WebP leve.
+   Vídeo: até 16 MB vai como está; acima disso é comprimido aqui
+   (leva o tempo do vídeo) para caber no celular do lead. */
+const fmtTamanho = bytes => bytes >= 1024 * 1024
+  ? (bytes / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB'
+  : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+
+async function reduzirFoto(file) {
+  if (file.type === 'image/gif') {
+    if (file.size > 4 * 1024 * 1024)
+      throw new Error('GIF maior que 4 MB. Envie um GIF menor ou uma foto JPG/PNG.');
+    return file;
+  }
+  if (file.size > 25 * 1024 * 1024)
+    throw new Error('Foto maior que 25 MB. Reduza a foto e tente de novo.');
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try {
+      bmp = await new Promise((ok, erro) => {
+        const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = url;
+      });
+    } catch { throw new Error('Não consegui ler essa foto. Envie JPG, PNG ou WebP.'); }
+    finally { URL.revokeObjectURL(url); }
+  }
+  const largura = bmp.width || bmp.naturalWidth, altura = bmp.height || bmp.naturalHeight;
+  let menor = null;
+  for (const [maxLado, qualidade] of [[1280, 0.82], [1080, 0.75], [900, 0.68], [720, 0.6]]) {
+    const escala = Math.min(1, maxLado / Math.max(largura, altura));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(largura * escala));
+    canvas.height = Math.max(1, Math.round(altura * escala));
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    let blob = await new Promise(r => canvas.toBlob(r, 'image/webp', qualidade));
+    if (!blob || blob.type !== 'image/webp')
+      blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', qualidade));
+    if (blob && (!menor || blob.size < menor.size)) menor = blob;
+    if (blob && blob.size <= 700 * 1024) break;
+  }
+  if (!menor) throw new Error('Não consegui reduzir essa foto. Tente outra imagem.');
+  return menor;
+}
+
+function infoVideo(file) {
+  return new Promise((ok, erro) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => {
+      const info = { duracao: v.duration, largura: v.videoWidth, altura: v.videoHeight };
+      URL.revokeObjectURL(url); ok(info);
+    };
+    v.onerror = () => { URL.revokeObjectURL(url); erro(new Error('Não consegui ler esse vídeo. Envie MP4, WebM ou MOV.')); };
+    v.src = url;
+  });
+}
+
+async function comprimirVideo(file, avisar) {
+  const info = await infoVideo(file);
+  if (!info.duracao || !isFinite(info.duracao))
+    throw new Error('Não consegui medir a duração desse vídeo. Envie MP4 ou WebM.');
+  if (info.duracao > 180)
+    throw new Error('Vídeo maior que 16 MB e com mais de 3 minutos. Corte ou reduza o vídeo para até 16 MB e tente de novo.');
+  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+    .find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime)
+    throw new Error('Este navegador não consegue comprimir vídeo. Reduza o vídeo para até 16 MB e tente de novo.');
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.src = url; video.playsInline = true;
+  await new Promise((ok, erro) => { video.onloadedmetadata = ok; video.onerror = erro; });
+  const escala = Math.min(1, 720 / Math.max(info.largura, info.altura));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(2, Math.round(info.largura * escala / 2) * 2);
+  canvas.height = Math.max(2, Math.round(info.altura * escala / 2) * 2);
+  const ctx = canvas.getContext('2d');
+  const stream = canvas.captureStream(30);
+  try {
+    const audioCtx = new AudioContext();
+    const destino = audioCtx.createMediaStreamDestination();
+    audioCtx.createMediaElementSource(video).connect(destino);
+    destino.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  } catch { /* sem áudio capturável: segue só com imagem */ }
+  const alvoBps = Math.min(1600000, Math.max(400000, 14 * 1024 * 1024 * 8 / info.duracao));
+  const rec = new MediaRecorder(stream, {
+    mimeType: mime, videoBitsPerSecond: Math.max(300000, alvoBps - 96000), audioBitsPerSecond: 96000,
+  });
+  const pedacos = [];
+  rec.ondataavailable = e => { if (e.data.size) pedacos.push(e.data); };
+  const fim = new Promise(r => { rec.onstop = r; });
+  let desenhando = true;
+  const desenhar = () => {
+    if (!desenhando) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    requestAnimationFrame(desenhar);
+  };
+  const relogio = setInterval(() =>
+    avisar(`Comprimindo vídeo... ${Math.min(99, Math.round(video.currentTime / info.duracao * 100))}% (leva o tempo do vídeo, não feche a aba)`), 500);
+  try {
+    rec.start(1000); desenhar();
+    await video.play();
+    await new Promise(r => { video.onended = r; });
+  } finally {
+    clearInterval(relogio); desenhando = false;
+    if (rec.state !== 'inactive') rec.stop();
+    URL.revokeObjectURL(url);
+  }
+  await fim;
+  const blob = new Blob(pedacos, { type: mime.split(';')[0] });
+  if (!blob.size) throw new Error('A compressão do vídeo falhou. Reduza o vídeo para até 16 MB e tente de novo.');
+  if (blob.size > 20 * 1024 * 1024)
+    throw new Error('Mesmo comprimido o vídeo passou de 20 MB. Corte o vídeo e tente de novo.');
+  return blob.size < file.size ? blob : file;
+}
+
+async function enviarMidia(file, avisar) {
+  const ehVideo = file.type.startsWith('video/');
+  if (!ehVideo && !file.type.startsWith('image/'))
+    throw new Error('Arquivo não aceito. Envie foto (JPG, PNG, WebP, GIF) ou vídeo (MP4, WebM, MOV).');
+  let blob = file;
+  if (ehVideo) {
+    if (file.size > 200 * 1024 * 1024)
+      throw new Error('Vídeo maior que 200 MB. Reduza o vídeo e tente de novo.');
+    if (file.size > 16 * 1024 * 1024) blob = await comprimirVideo(file, avisar);
+  } else {
+    avisar('Reduzindo foto...');
+    blob = await reduzirFoto(file);
+  }
+  avisar(`Enviando (${fmtTamanho(blob.size)})...`);
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+    'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v' }[blob.type] || 'bin';
+  const form = new FormData();
+  form.append('hash', adminHash);
+  form.append('file', blob, `midia.${ext}`);
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/balao-media-upload`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+    body: form,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.url) throw new Error(data?.error || 'Falha ao enviar. Confira a conexão e tente de novo.');
+  return { ...data, originalSize: file.size };
+}
+
+const uploadRow = (chave, rotulo, accept, multiple = false) =>
+  `<div class="uploadRow">
+     <button type="button" data-upload="${chave}">📁 ${rotulo}</button>
+     <input type="file" data-upload-file="${chave}" accept="${accept}" ${multiple ? 'multiple' : ''} hidden>
+     <span class="uploadStatus" data-upload-status="${chave}"></span>
+   </div>
+   <p class="small">Ou arraste o arquivo para esta etapa. Foto é reduzida para no máximo 1280px; vídeo até 16 MB vai como está, acima disso é comprimido aqui.</p>`;
+
 /* ---------- editor de etapas ---------- */
 function stepEditor(step, i) {
   const common = `<div class="row">
@@ -179,11 +335,18 @@ function stepEditor(step, i) {
     field('Mensagem de sucesso ({{telefone}})', step.successText, 'data-k="successText"');
   if (step.type === 'photo') body =
     field('Link da foto (https)', step.url, 'data-k="url"') +
+    uploadRow('photo', 'Enviar foto do computador', 'image/*') +
     `<label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
      ${step.blur > 0 ? '<div class="ok">🔒 Protegida: ao salvar, o servidor gera a versão borrada; o lead nunca recebe o original.</div>' : ''}`;
   if (step.type === 'album') body =
-    area('Mídias (uma por linha; vídeo termina em .mp4)', (step.items || []).map(x => x.url).join('\n'), 'data-k="itemsText"') +
+    uploadRow('album', 'Enviar fotos/vídeos do computador', 'image/*,video/*', true) +
+    ((step.items || []).length ? `<div class="albumThumbs">${step.items.map((item, j) =>
+      `<div class="albumThumb">${item.kind === 'video'
+        ? `<video src="${esc(item.url)}" preload="metadata" muted playsinline></video>`
+        : `<img src="${esc(item.url)}" alt="">`}
+        <button type="button" data-remove-item="${j}" title="Remover do álbum">✕</button></div>`).join('')}</div>` : '') +
+    area('Mídias (uma por linha; vídeo termina em .mp4/.webm)', (step.items || []).map(x => x.url).join('\n'), 'data-k="itemsText"') +
     `<label>Desfoque das fotos: <b>${step.blurPhoto || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blurPhoto" value="${step.blurPhoto || 0}">
      <label>Desfoque dos vídeos: <b>${step.blurVideo || 0}px</b></label>
@@ -194,6 +357,7 @@ function stepEditor(step, i) {
        <option value="image" ${step.kind === 'image' ? 'selected' : ''}>Foto</option>
        <option value="video" ${step.kind === 'video' ? 'selected' : ''}>Vídeo</option></select>` +
     field('Link da foto/vídeo (https)', step.url, 'data-k="url"') +
+    uploadRow('testimonial', 'Enviar foto/vídeo do computador', 'image/*,video/*') +
     area('Legenda (fala do cliente)', step.caption, 'data-k="caption"') +
     `<div class="row"><div>${field('Nome', step.author, 'data-k="author"')}</div>
      <div>${field('Cidade', step.city, 'data-k="city"')}</div>
@@ -260,8 +424,12 @@ function renderTab() {
           const k = input.dataset.k;
           let v = input.type === 'checkbox' ? input.checked : input.value;
           if (['waitSec','typingSec','blur','blurPhoto','blurVideo','rating','durationSec','price','expiresMin'].includes(k)) v = Number(v);
-          if (k === 'itemsText') step.items = v.split('\n').map(s => s.trim()).filter(Boolean)
-            .map(url => ({ url, kind: /\.mp4(\?|$)/i.test(url) ? 'video' : 'image' }));
+          if (k === 'itemsText') {
+            const antigos = new Map((step.items || []).map(x => [x.url, x]));
+            step.items = v.split('\n').map(s => s.trim()).filter(Boolean)
+              .map(url => antigos.get(url) ||
+                ({ url, kind: /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url) ? 'video' : 'image' }));
+          }
           else if (k === 'optionsText') step.options = v.split('\n').filter(Boolean).map(line => {
             const [label, ...rest] = line.split('|'); return { label: label.trim(), reply: rest.join('|').trim() }; });
           else if (k === 'bumpsText') step.bumps = v.split('\n').filter(Boolean).slice(0, 2).map(line => {
@@ -272,6 +440,57 @@ function renderTab() {
         };
         input.onchange = () => { renderTab(); preview(); };
       });
+      el.querySelectorAll('[data-remove-item]').forEach(b => b.onclick = () => {
+        step.items.splice(Number(b.dataset.removeItem), 1);
+        markUnsaved(); renderTab(); preview();
+      });
+      /* envio de foto/vídeo do computador (botão ou arrastar) */
+      const processarArquivos = async (chave, files) => {
+        const status = el.querySelector(`[data-upload-status="${chave}"]`);
+        const botao = el.querySelector(`[data-upload="${chave}"]`);
+        if (!files.length || !status) return;
+        if (botao) botao.disabled = true;
+        try {
+          let ultimo = null;
+          for (let j = 0; j < files.length; j++) {
+            const prefixo = files.length > 1 ? `${j + 1} de ${files.length}: ` : '';
+            ultimo = await enviarMidia(files[j], msg => { status.textContent = prefixo + msg; });
+            if (step.type === 'photo') step.url = ultimo.url;
+            if (step.type === 'testimonial') { step.url = ultimo.url; step.kind = ultimo.kind; }
+            if (step.type === 'album') step.items.push({ url: ultimo.url, kind: ultimo.kind });
+          }
+          markUnsaved(); renderTab(); preview();
+          const novoStatus = box.querySelector(
+            `.step[data-i="${i}"] [data-upload-status="${chave}"]`);
+          if (novoStatus && ultimo) novoStatus.textContent =
+            `✓ Enviado e guardado (${fmtTamanho(ultimo.originalSize)} → ${fmtTamanho(ultimo.size)}). Salve o projeto para valer no link do visitante.`;
+        } catch (err) {
+          status.textContent = '⚠️ ' + err.message;
+          if (botao) botao.disabled = false;
+        }
+      };
+      el.querySelectorAll('[data-upload]').forEach(botao => {
+        const chave = botao.dataset.upload;
+        const input = el.querySelector(`[data-upload-file="${chave}"]`);
+        botao.onclick = () => input.click();
+        input.onchange = () => { processarArquivos(chave, [...input.files]); input.value = ''; };
+      });
+      el.ondragover = e => {
+        if (e.dataTransfer?.types?.includes('Files') && el.querySelector('[data-upload]')) {
+          e.preventDefault(); el.classList.add('dragging');
+        }
+      };
+      el.ondragleave = () => el.classList.remove('dragging');
+      el.ondrop = e => {
+        const botao = el.querySelector('[data-upload]');
+        if (!botao) return;
+        e.preventDefault(); el.classList.remove('dragging');
+        const chave = botao.dataset.upload;
+        let files = [...(e.dataTransfer?.files || [])];
+        if (chave === 'photo') files = files.filter(f => f.type.startsWith('image/')).slice(0, 1);
+        if (chave === 'testimonial') files = files.slice(0, 1);
+        processarArquivos(chave, files);
+      };
     });
   }
   if (tab === 'look') {
