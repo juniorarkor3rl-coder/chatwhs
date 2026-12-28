@@ -4,6 +4,34 @@
    cobrança pela Edge Function, liberação só com pagamento confirmado
    no servidor. Botão "já paguei" apenas consulta, nunca libera. */
 
+/* ---------- ampliação (lightbox): fechar fácil ----------
+   X grande e fixo no canto (fácil de tocar no celular), tocar fora
+   da mídia e Esc também fecham. Vídeo ampliado fecha sozinho ao
+   terminar a reprodução. Vale para visitante, prévia e Testar,
+   mídia limpa e borrada — todos usam este mesmo motor. */
+function fecharLightbox() {
+  const lb = document.querySelector('#lightbox');
+  if (!lb || lb.hidden) return;
+  lb.querySelectorAll('video').forEach(v => { try { v.pause(); } catch {} });
+  lb.hidden = true;
+  const body = lb.querySelector('#lightboxBody');
+  if (body) body.innerHTML = '';
+  const note = lb.querySelector('#lightboxNote');
+  if (note) note.textContent = '';
+}
+function ligarLightbox() {
+  const lb = document.querySelector('#lightbox');
+  if (!lb || lb.dataset.ligado) return;
+  lb.dataset.ligado = '1';
+  const btn = lb.querySelector('#lightboxClose');
+  if (btn) btn.onclick = fecharLightbox;
+  /* tocar fora da mídia (no fundo escuro) fecha */
+  lb.addEventListener('click', e => { if (e.target === lb) fecharLightbox(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !lb.hidden) fecharLightbox();
+  });
+}
+
 function createConversation(opts) {
   const { feedEl, statusEl, logEvent = () => {}, realCheckout = false,
           slug = null, sessionId = null, adminHash = null } = opts;
@@ -23,9 +51,16 @@ function createConversation(opts) {
   const stamp = () => `<time>${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>`;
 
   function openLightbox(html, note) {
+    ligarLightbox();
     $('#lightboxBody').innerHTML = html;
     $('#lightboxNote').textContent = note || '';
     $('#lightbox').hidden = false;
+    /* vídeo ampliado: terminou a reprodução, fecha a ampliação
+       sozinho e volta para a conversa (o X fecha antes, se quiser) */
+    const video = $('#lightboxBody').querySelector('video');
+    if (video) video.addEventListener('ended', fecharLightbox, { once: true });
+    const btn = $('#lightboxClose');
+    if (btn) { try { btn.focus({ preventScroll: true }); } catch {} }
   }
 
   async function run(flowData) {

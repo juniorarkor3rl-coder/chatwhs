@@ -833,7 +833,8 @@ async function preview() {
 $('#btnReplay').onclick = preview;
 $('#speed').onchange = preview;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderTab(); });
-$('#lightboxClose').onclick = () => { $('#lightbox').hidden = true; $('#lightboxBody').innerHTML = ''; };
+/* fechar a ampliação (X, fora, Esc, fim do vídeo): ligado em conversa.js */
+ligarLightbox();
 
 let testConv = null;
 $('#btnTest').onclick = async () => {

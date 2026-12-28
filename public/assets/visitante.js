@@ -9,7 +9,8 @@
   const sessionId = sessionStorage.getItem('balao_session') ||
     (sessionStorage.setItem('balao_session', crypto.randomUUID()), sessionStorage.getItem('balao_session'));
   const feedEl = $('#feed'), statusEl = $('#status');
-  $('#lightboxClose').onclick = () => { $('#lightbox').hidden = true; $('#lightboxBody').innerHTML = ''; };
+  /* fechar a ampliação (X, fora, Esc, fim do vídeo): ligado em conversa.js */
+  ligarLightbox();
 
   const logEvent = (type, step, detail) => {
     rpc('balao_log_event', {
