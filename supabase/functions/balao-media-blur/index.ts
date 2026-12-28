@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
        grande estourava o tempo da função e a derivada não nascia */
     const escala = Math.min(1, 360 / img.width);
     if (escala < 1) img.resize(Math.max(24, Math.round(img.width * escala)), Image.RESIZE_AUTO);
-    img.blur(Math.max(2, Math.min(14, Math.round(raio * escala * 2))));
+    img.gaussianBlur(Math.max(2, Math.min(14, Math.round(raio * escala * 2))));
     const jpeg = await img.encodeJPEG(72);
     let bin = "";
     for (let i = 0; i < jpeg.length; i += 8192) {

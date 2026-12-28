@@ -74,23 +74,38 @@ $('#btnNew').onclick = () => { flow = exampleFlow(); slug = ''; published = fals
    Falha NUNCA fica cacheada: derivada vazia é tentada de novo. */
 const derivadasEmCurso = new Map();
 
-function quadroParaServidor(desenhavel, largura, altura) {
-  /* quadro pequeno: a derivada é borrada, não precisa de resolução;
-     quadro grande só pesava a geração no servidor */
-  const escala = Math.min(1, 640 / Math.max(largura, altura));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(largura * escala));
-  canvas.height = Math.max(1, Math.round(altura * escala));
-  canvas.getContext('2d').drawImage(desenhavel, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.85);
+/* ALTERNATIVA aplicada em 27/12 após 3 relatos: a derivada borrada é
+   gerada AQUI, no navegador do editor, sem depender da função do
+   servidor (que falhava com "img.blur is not a function" e deixava só
+   o selo no chat). O original é reduzido a uma miniatura minúscula
+   (degradada de forma irreversível) e ampliado com desfoque; essa
+   derivada pronta é guardada no fluxo e é só ela que o visitante
+   recebe (a RPC pública troca a URL original por ela). */
+function derivadaLocal(desenhavel, largura, altura, blur) {
+  const mini = document.createElement('canvas');
+  const alvoMini = Math.max(16, 56 - Math.min(30, Number(blur) || 12));
+  const escalaMini = Math.min(1, alvoMini / Math.max(largura, altura));
+  mini.width = Math.max(8, Math.round(largura * escalaMini));
+  mini.height = Math.max(8, Math.round(altura * escalaMini));
+  mini.getContext('2d').drawImage(desenhavel, 0, 0, mini.width, mini.height);
+  const saida = document.createElement('canvas');
+  const escalaSaida = Math.min(1, 360 / Math.max(largura, altura));
+  saida.width = Math.max(24, Math.round(largura * escalaSaida));
+  saida.height = Math.max(24, Math.round(altura * escalaSaida));
+  const ctx = saida.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  try { ctx.filter = `blur(${Math.max(4, Math.min(16, (Number(blur) || 12) * 0.7))}px)`; } catch {}
+  ctx.drawImage(mini, -12, -12, saida.width + 24, saida.height + 24);
+  return saida.toDataURL('image/jpeg', 0.62);
 }
-async function fotoConvertida(url) {
+async function fotoDerivada(url, blur) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   await new Promise((ok, erro) => { img.onload = ok; img.onerror = erro; img.src = url; });
-  return quadroParaServidor(img, img.naturalWidth, img.naturalHeight);
+  if (!img.naturalWidth) throw new Error('foto sem imagem');
+  return derivadaLocal(img, img.naturalWidth, img.naturalHeight, blur);
 }
-async function capaDoVideo(url) {
+async function capaDerivada(url, blur) {
   const video = document.createElement('video');
   video.crossOrigin = 'anonymous';
   video.muted = true; video.playsInline = true; video.preload = 'auto';
@@ -105,31 +120,18 @@ async function capaDoVideo(url) {
     video.src = url;
   });
   if (!video.videoWidth) throw new Error('vídeo sem imagem');
-  return quadroParaServidor(video, video.videoWidth, video.videoHeight);
+  return derivadaLocal(video, video.videoWidth, video.videoHeight, blur);
 }
 async function gerarDerivada(url, kind, blur) {
-  const tentativas = [];
-  if (kind === 'video') {
-    tentativas.push(async () => ({ imageDataUrl: await capaDoVideo(url) }));
-  } else {
-    /* WebP/AVIF (upload do computador) o servidor não lê pela URL:
-       converte aqui primeiro. Link externo sem CORS cai para o
-       servidor buscar a URL, como antes. */
-    if (/\.(webp|avif)(\?|$)/i.test(url) || url.includes('/balao-media/'))
-      tentativas.push(async () => ({ imageDataUrl: await fotoConvertida(url) }));
-    tentativas.push(async () => ({ url }));
-    tentativas.push(async () => ({ imageDataUrl: await fotoConvertida(url) }));
+  /* caminho principal: local, no navegador do dono */
+  try {
+    return kind === 'video' ? await capaDerivada(url, blur) : await fotoDerivada(url, blur);
+  } catch (eLocal) {
+    /* link externo sem CORS: último recurso é o servidor buscar a URL */
+    const { ok, data } = await edgeFn('balao-media-blur', { hash: adminHash, blur, url });
+    if (ok && data?.dataUrl) return data.dataUrl;
+    throw new Error(data?.error || eLocal.message || 'não foi possível gerar a versão borrada');
   }
-  let ultimoErro = null;
-  for (const montar of tentativas) {
-    try {
-      const corpo = await montar();
-      const { ok, data } = await edgeFn('balao-media-blur', { hash: adminHash, blur, ...corpo });
-      if (ok && data?.dataUrl) return data.dataUrl;
-      ultimoErro = new Error(data?.error || 'servidor recusou');
-    } catch (e) { ultimoErro = e; }
-  }
-  throw ultimoErro || new Error('não foi possível gerar a versão borrada');
 }
 async function ensureDerivatives() {
   const jobs = [];
@@ -190,10 +192,10 @@ function derivadasFaltando() {
 function visitorFlow() {
   const copy = JSON.parse(JSON.stringify(flow));
   for (const step of copy.steps) {
-    if ((step.type === 'photo' || step.type === 'testimonial') && step.blur > 0) step.url = step.blurred || '';
+    if ((step.type === 'photo' || step.type === 'testimonial') && step.blur > 0) step.url = step.blurred || step.url || '';
     if (step.type === 'album') for (const item of step.items || []) {
       const blur = item.kind === 'image' ? step.blurPhoto : step.blurVideo;
-      if (blur > 0) item.url = item.blurred || '';
+      if (blur > 0) item.url = item.blurred || item.url || '';
     }
     delete step.blurred; delete step.blurredFor; delete step.blurredError;
     (step.items || []).forEach(i => { delete i.blurred; delete i.blurredFor; delete i.blurredError; });
@@ -738,7 +740,7 @@ async function preview() {
   if (aviso) {
     aviso.hidden = !faltam;
     aviso.textContent = faltam
-      ? `⚠️ Não consegui gerar a versão borrada de ${faltam} mídia(s) protegida(s) agora — na prévia ela aparece só com o selo 🔒. Toque em ↻ Repetir para tentar de novo.`
+      ? `⚠️ Não consegui gerar a versão borrada de ${faltam} mídia(s) protegida(s) agora — na prévia ela aparece borrada, mas salve de novo para valer no link do visitante. Toque em ↻ Repetir para tentar de novo.`
       : '';
   }
   previewConv.run(visitorFlow());
