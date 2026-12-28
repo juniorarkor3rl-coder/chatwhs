@@ -43,8 +43,9 @@ function ligarLightbox() {
    com som é bloqueado pelo navegador); tocando nele, amplia com
    som e controles — e a ampliação continua fechando ao terminar
    a reprodução completa, comportamento separado deste loop.
-   Vídeo borrado/protegido NÃO entra aqui: no chat ele é só a
-   capa borrada, o original nunca vai para o lead. */
+   Vídeo borrado/protegido entra com a DERIVADA borrada em movimento
+   (protectedVideo): toca borrado em loop, sem o original ir ao lead.
+   Sem derivada em movimento, cai para a capa borrada parada. */
 function ligarLoop10s(video) {
   if (!video || video.dataset.loop10) return;
   video.dataset.loop10 = '1';
@@ -149,7 +150,8 @@ function createConversation(opts) {
            extensão — antes era sempre 'image' e o vídeo virava foto
            quebrada/parada no chat */
         const items = step.type === 'photo'
-          ? [{ url: step.url, kind: step.kind || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(step.url || '') ? 'video' : 'image') }]
+          ? [{ url: step.url, poster: step.poster || '', protectedVideo: !!step.protectedVideo,
+               kind: step.kind || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(step.url || '') ? 'video' : 'image') }]
           : (step.items || []);
         const album = add(`<div class="album"></div>`);
         for (const item of items) {
@@ -159,6 +161,8 @@ function createConversation(opts) {
              (foto borrada ou capa borrada do vídeo), nunca o original.
              Ela aparece borrada no chat e amplia borrada ao tocar. */
           if (!item.url) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
+          else if (item.kind === 'video' && blur > 0 && item.protectedVideo)
+            cell.innerHTML = `<video class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" ${item.poster ? `poster="${esc(item.poster)}"` : ''} autoplay muted loop preload="auto" playsinline></video><span class="badge">🔒 Protegido</span>${stamp()}`;
           else if (item.kind === 'video' && blur > 0)
             cell.innerHTML = `<img class="borrada"${estiloBorrada(blur)} src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>${stamp()}`;
           else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" autoplay muted loop preload="auto" playsinline></video>${stamp()}`;
@@ -166,21 +170,24 @@ function createConversation(opts) {
           cell.onclick = () => {
             if (!item.url)
               return openLightbox('<div style="font-size:64px">🔒</div>', 'Conteúdo protegido. O original não foi enviado.');
-            if (item.kind === 'video' && blur <= 0)
-              return openLightbox(`<video src="${esc(item.url)}" controls autoplay playsinline></video>`, '');
+            if (item.kind === 'video' && (blur <= 0 || item.protectedVideo))
+              return openLightbox(`<video${blur > 0 ? ` class="borradaZoom"${estiloBorrada(blur, true)}` : ''} src="${esc(item.url)}" controls autoplay playsinline></video>`,
+                blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
             openLightbox(`<img${blur > 0 ? ` class="borradaZoom"${estiloBorrada(blur, true)}` : ''} src="${esc(item.url)}" alt="">`,
               blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
           };
           album.append(cell);
           /* vídeo limpo no chat: loop de 10s ao aparecer */
-          if (item.kind === 'video' && blur <= 0) ligarLoop10s(cell.querySelector('video'));
+          if (item.kind === 'video' && (blur <= 0 || item.protectedVideo)) ligarLoop10s(cell.querySelector('video'));
         }
         scroll();
       }
       else if (step.type === 'testimonial') {
         const el = add(`<div class="testimonial">
           <div class="media">${step.url
-            ? (step.kind === 'video' && step.blur > 0
+            ? (step.kind === 'video' && step.blur > 0 && step.protectedVideo
+               ? `<video class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" ${step.poster ? `poster="${esc(step.poster)}"` : ''} autoplay muted loop preload="auto" playsinline></video><span class="badge">🔒 Protegido</span>`
+               : step.kind === 'video' && step.blur > 0
                ? `<img class="borrada"${estiloBorrada(step.blur)} src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
                : step.kind === 'video' ? `<video src="${esc(step.url)}" autoplay muted loop preload="auto" playsinline></video>`
                : `<img${step.blur > 0 ? ` class="borrada"${estiloBorrada(step.blur)}` : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
@@ -191,11 +198,12 @@ function createConversation(opts) {
         logEvent('depoimento_exibido', step, step.author || '');
         /* vídeo limpo no chat: loop de 10s ao aparecer; tocando,
            amplia com som/controles e fecha ao terminar (sem loop) */
-        if (step.kind === 'video' && step.blur <= 0) ligarLoop10s(el.querySelector('video'));
+        if (step.kind === 'video' && (step.blur <= 0 || step.protectedVideo)) ligarLoop10s(el.querySelector('video'));
         const media = el.querySelector('.media');
         if (media && step.url) media.onclick = () => {
-          if (step.kind === 'video' && step.blur <= 0)
-            return openLightbox(`<video src="${esc(step.url)}" controls autoplay playsinline></video>`, esc(step.caption));
+          if (step.kind === 'video' && (step.blur <= 0 || step.protectedVideo))
+            return openLightbox(`<video${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" controls autoplay playsinline></video>`,
+              step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
           openLightbox(`<img${step.blur > 0 ? ` class="borradaZoom"${estiloBorrada(step.blur, true)}` : ''} src="${esc(step.url)}" alt="">`,
             step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
         };

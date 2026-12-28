@@ -149,6 +149,79 @@ async function derivadaDoArquivo(file, blur) {
     } catch { return await fotoDerivada(url, blur); }
   } finally { URL.revokeObjectURL(url); }
 }
+/* Vídeo protegido em MOVIMENTO (28/12): o Fábio quer o vídeo rodando
+   borrado no chat, não uma capa parada. Gera uma derivada curta
+   (até 10s, o loop do chat), sem áudio, miniatura degradada ampliada
+   com desfoque — irreversível, nunca é o original. Essa derivada é
+   enviada ao bucket e é só ela que o visitante recebe. */
+async function videoBorradoBlob(url, blur, avisar = () => {}) {
+  const nivel = Math.min(30, Math.max(1, Number(blur) || 12));
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  await new Promise((ok, erro) => {
+    const limite = setTimeout(() => erro(new Error('tempo esgotado')), 20000);
+    video.onloadedmetadata = () => { clearTimeout(limite); ok(); };
+    video.onerror = () => { clearTimeout(limite); erro(new Error('não carregou')); };
+    video.src = url;
+  });
+  if (!video.videoWidth) throw new Error('vídeo sem imagem');
+  const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']
+    .find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime) throw new Error('navegador sem gravador de vídeo');
+  const alvoMini = Math.max(16, Math.round(240 * Math.exp(-nivel / 11)));
+  const escalaMini = Math.min(1, alvoMini / Math.max(video.videoWidth, video.videoHeight));
+  const mini = document.createElement('canvas');
+  mini.width = Math.max(2, Math.round(video.videoWidth * escalaMini / 2) * 2);
+  mini.height = Math.max(2, Math.round(video.videoHeight * escalaMini / 2) * 2);
+  const escalaSaida = Math.min(1, 360 / Math.max(video.videoWidth, video.videoHeight));
+  const saida = document.createElement('canvas');
+  saida.width = Math.max(2, Math.round(video.videoWidth * escalaSaida / 2) * 2);
+  saida.height = Math.max(2, Math.round(video.videoHeight * escalaSaida / 2) * 2);
+  const mctx = mini.getContext('2d'), ctx = saida.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  const desenhar = () => {
+    mctx.drawImage(video, 0, 0, mini.width, mini.height);
+    try { ctx.filter = `blur(${(nivel * 0.55).toFixed(1)}px)`; } catch {}
+    ctx.drawImage(mini, -12, -12, saida.width + 24, saida.height + 24);
+  };
+  desenhar();
+  const stream = saida.captureStream(15);
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 350000 });
+  const pedacos = [];
+  rec.ondataavailable = e => { if (e.data.size) pedacos.push(e.data); };
+  const fim = new Promise(r => { rec.onstop = r; });
+  const duracao = Math.min(10, isFinite(video.duration) && video.duration > 0 ? video.duration : 10);
+  let desenhando = true;
+  const loop = () => { if (!desenhando) return; desenhar(); requestAnimationFrame(loop); };
+  const relogio = setInterval(() =>
+    avisar(`Gerando vídeo borrado... ${Math.min(99, Math.round(video.currentTime / duracao * 100))}%`), 500);
+  try {
+    rec.start(500); loop();
+    await video.play();
+    await new Promise(r => {
+      const checar = setInterval(() => {
+        if (video.ended || video.currentTime >= duracao) { clearInterval(checar); r(); }
+      }, 100);
+      video.onended = () => { clearInterval(checar); r(); };
+    });
+  } finally {
+    clearInterval(relogio); desenhando = false;
+    try { video.pause(); } catch {}
+    if (rec.state !== 'inactive') rec.stop();
+  }
+  await fim;
+  const blob = new Blob(pedacos, { type: mime.split(';')[0] });
+  if (!blob.size) throw new Error('derivada de vídeo vazia');
+  return blob;
+}
+async function gerarVideoBorrado(url, blur, avisar) {
+  const blob = await videoBorradoBlob(url, blur, avisar);
+  const ext = blob.type === 'video/mp4' ? 'mp4' : 'webm';
+  const enviado = await enviarMidia(
+    new File([blob], `borrado.${ext}`, { type: blob.type }), avisar || (() => {}));
+  return enviado.url;
+}
 async function gerarDerivada(url, kind, blur) {
   /* caminho principal: local, no navegador do dono */
   try {
@@ -166,25 +239,34 @@ async function ensureDerivatives() {
     const chave = `${url}|${kind}|${blur}`;
     if (!(blur > 0 && url)) return;
     /* aceita também a chave antiga (url|blur) de derivada já gerada */
-    if (holder.blurred && (holder.blurredFor === chave || holder.blurredFor === `${url}|${blur}`)) {
-      holder.blurredFor = chave; return;
-    }
+    const posterOk = holder.blurred &&
+      (holder.blurredFor === chave || holder.blurredFor === `${url}|${blur}`);
+    const videoOk = kind !== 'video' ||
+      (holder.blurredVideoUrl && holder.blurredVideoFor === chave);
+    if (posterOk && videoOk) { holder.blurredFor = chave; return; }
     const pedido = (derivadaMaisRecente.get(holder) || 0) + 1;
     derivadaMaisRecente.set(holder, pedido);
     jobs.push(async () => {
-      if (!derivadasEmCurso.has(chave)) {
+      if (!posterOk && !derivadasEmCurso.has(chave)) {
         derivadasEmCurso.set(chave, (async () => {
           try { return await gerarDerivada(url, kind, blur); }
           catch { await sleep(800); return gerarDerivada(url, kind, blur); }
         })().finally(() => derivadasEmCurso.delete(chave)));
       }
       try {
-        const pronta = await derivadasEmCurso.get(chave);
+        const pronta = posterOk ? holder.blurred : await derivadasEmCurso.get(chave);
         /* arrastou o controle de novo enquanto gerava: só o pedido
            mais recente grava, para o nível antigo não voltar por cima */
         if (derivadaMaisRecente.get(holder) !== pedido) return;
         holder.blurred = pronta;
         holder.blurredFor = chave; delete holder.blurredError;
+        /* vídeo protegido: derivada em movimento, para rodar borrado
+           no chat em loop de 10s (não só a capa parada) */
+        if (kind === 'video' && !videoOk) {
+          holder.blurredVideoUrl = await gerarVideoBorrado(url, blur);
+          if (derivadaMaisRecente.get(holder) !== pedido) return;
+          holder.blurredVideoFor = chave;
+        }
       } catch (e) {
         if (derivadaMaisRecente.get(holder) !== pedido) return;
         /* falhou: não cacheia a falha (tenta de novo na próxima prévia).
@@ -210,29 +292,43 @@ async function ensureDerivatives() {
 /* quantas mídias protegidas ainda estão sem derivada borrada */
 function derivadasFaltando() {
   let faltam = 0;
-  const conferir = (holder, url, blur) => {
-    if (blur > 0 && url && !holder.blurred) faltam++;
+  const conferir = (holder, url, blur, kind) => {
+    if (blur > 0 && url && (!holder.blurred ||
+        (kind === 'video' && !holder.blurredVideoUrl))) faltam++;
   };
   for (const step of flow.steps) {
     if (step.type === 'photo' || step.type === 'testimonial')
-      conferir(step, step.url, step.blur || 0);
+      conferir(step, step.url, step.blur || 0, step.kind);
     if (step.type === 'album') for (const item of step.items || [])
       conferir(item, item.url,
-        item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0);
+        item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0, item.kind);
   }
   return faltam;
 }
 /* Cópia da prévia: igual ao que o lead recebe (sem originais borrados) */
 function visitorFlow() {
   const copy = JSON.parse(JSON.stringify(flow));
-  for (const step of copy.steps) {
-    if ((step.type === 'photo' || step.type === 'testimonial') && step.blur > 0) step.url = step.blurred || step.url || '';
-    if (step.type === 'album') for (const item of step.items || []) {
-      const blur = item.kind === 'image' ? step.blurPhoto : step.blurVideo;
-      if (blur > 0) item.url = item.blurred || item.url || '';
+  const proteger = (holder, blur) => {
+    if (!(blur > 0)) return;
+    if (holder.kind === 'video' && holder.blurredVideoUrl) {
+      holder.poster = holder.blurred || '';
+      holder.url = holder.blurredVideoUrl;
+      holder.protectedVideo = true;
+    } else {
+      holder.url = holder.blurred || '';
+      delete holder.protectedVideo;
     }
+  };
+  for (const step of copy.steps) {
+    if (step.type === 'photo' || step.type === 'testimonial') proteger(step, step.blur || 0);
+    if (step.type === 'album') for (const item of step.items || [])
+      proteger(item, item.kind === 'image' ? step.blurPhoto : step.blurVideo);
     delete step.blurred; delete step.blurredFor; delete step.blurredError;
-    (step.items || []).forEach(i => { delete i.blurred; delete i.blurredFor; delete i.blurredError; });
+    delete step.blurredVideoUrl; delete step.blurredVideoFor;
+    (step.items || []).forEach(i => {
+      delete i.blurred; delete i.blurredFor; delete i.blurredError;
+      delete i.blurredVideoUrl; delete i.blurredVideoFor;
+    });
   }
   return copy;
 }
@@ -496,7 +592,7 @@ function stepEditor(step, i) {
      <input type="range" min="0" max="30" data-k="blurPhoto" value="${step.blurPhoto || 0}">
      <label>Desfoque dos vídeos: <b>${step.blurVideo || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blurVideo" value="${step.blurVideo || 0}">
-     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente nos controles e veja na prévia; salve para valer no link do visitante. Vídeo vira capa borrada, sem reproduzir.</div>' : '<div class="warn">Sem desfoque: o lead vê as mídias originais. Suba os controles para proteger.</div>'}`;
+     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido no nível escolhido: quanto menor o número, mais dá para reconhecer. Alivie ou aumente nos controles e veja na prévia; salve para valer no link do visitante. Vídeo protegido roda borrado em loop de 10s no chat, sem o original ir para o lead.</div>' : '<div class="warn">Sem desfoque: o lead vê as mídias originais. Suba os controles para proteger.</div>'}`;
   if (step.type === 'testimonial') body =
     `<label>Tipo de mídia</label><select data-k="kind">
        <option value="image" ${step.kind === 'image' ? 'selected' : ''}>Foto</option>
@@ -556,6 +652,7 @@ function renderTab() {
         flow.steps.push(newStep(b.dataset.type)); dlg.close(); renderTab(); preview();
       });
     };
+    box.querySelectorAll('.albumThumb video').forEach(v => ligarLoop10s(v));
     box.querySelectorAll('.step').forEach(el => {
       const i = Number(el.dataset.i), step = flow.steps[i];
       el.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
@@ -639,6 +736,18 @@ function renderTab() {
             /* 3) entra na etapa já com a derivada e a prévia atualiza
                na hora, arquivo a arquivo, sem esperar salvar */
             const kind = enviado.kind || (file.type.startsWith('video/') ? 'video' : 'image');
+            /* vídeo protegido: derivada em movimento do arquivo local,
+               para rodar borrado em loop no chat (não só a capa) */
+            let blurredVideoUrl = '';
+            if (kind === 'video' && blur > 0) {
+              status.textContent = prefixo + 'gerando vídeo borrado...';
+              const localUrl = URL.createObjectURL(file);
+              try {
+                blurredVideoUrl = await gerarVideoBorrado(localUrl, blur,
+                  msg => { status.textContent = prefixo + msg; });
+              } catch { blurredVideoUrl = ''; }
+              finally { URL.revokeObjectURL(localUrl); }
+            }
             const comDerivada = holder => {
               if (!blurred) { delete holder.blurred; delete holder.blurredFor; }
               if (blurred) {
@@ -646,6 +755,10 @@ function renderTab() {
                 holder.blurredFor = `${enviado.url}|${kind}|${blur}`;
                 delete holder.blurredError;
               }
+              if (blurredVideoUrl) {
+                holder.blurredVideoUrl = blurredVideoUrl;
+                holder.blurredVideoFor = `${enviado.url}|${kind}|${blur}`;
+              } else { delete holder.blurredVideoUrl; delete holder.blurredVideoFor; }
               return holder;
             };
             if (step.type === 'photo') { step.url = enviado.url; step.kind = kind; comDerivada(step); }

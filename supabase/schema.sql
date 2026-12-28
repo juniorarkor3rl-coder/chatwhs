@@ -54,7 +54,9 @@ alter table public.balao_orders enable row level security;
 
 -- ---------- sanitização do fluxo público ----------
 -- Mídia com blur>0: visitante recebe só a derivada (step.blurred); a URL
--- original nunca sai do servidor. Checkout: sem pixCode/provider/webhook.
+-- original nunca sai do servidor. Vídeo protegido recebe a derivada
+-- borrada EM MOVIMENTO (blurredVideoUrl) + capa (poster), para rodar
+-- borrado em loop no chat. Checkout: sem pixCode/provider/webhook.
 create or replace function public.balao_sanitize_flow(p_data jsonb)
 returns jsonb language plpgsql immutable as $$
 declare
@@ -65,7 +67,13 @@ begin
   loop
     if v_step->>'type' in ('photo','testimonial')
        and coalesce((v_step->>'blur')::numeric,0) > 0 then
-      v_step := jsonb_set(v_step, '{url}', to_jsonb(coalesce(v_step->>'blurred','')));
+      if v_step->>'kind' = 'video' and coalesce(v_step->>'blurredVideoUrl','') <> '' then
+        v_step := jsonb_set(v_step, '{poster}', to_jsonb(coalesce(v_step->>'blurred','')));
+        v_step := jsonb_set(v_step, '{url}', to_jsonb(v_step->>'blurredVideoUrl'));
+        v_step := jsonb_set(v_step, '{protectedVideo}', 'true'::jsonb);
+      else
+        v_step := jsonb_set(v_step, '{url}', to_jsonb(coalesce(v_step->>'blurred','')));
+      end if;
     end if;
     if v_step->>'type' = 'album' then
       v_items := '[]'::jsonb;
@@ -75,16 +83,24 @@ begin
                     then coalesce((v_step->>'blurVideo')::numeric,0)
                     else coalesce((v_step->>'blurPhoto')::numeric,0) end;
         if v_blur > 0 then
-          v_item := jsonb_set(v_item, '{url}', to_jsonb(coalesce(v_item->>'blurred','')));
+          if v_item->>'kind' = 'video' and coalesce(v_item->>'blurredVideoUrl','') <> '' then
+            v_item := jsonb_set(v_item, '{poster}', to_jsonb(coalesce(v_item->>'blurred','')));
+            v_item := jsonb_set(v_item, '{url}', to_jsonb(v_item->>'blurredVideoUrl'));
+            v_item := jsonb_set(v_item, '{protectedVideo}', 'true'::jsonb);
+          else
+            v_item := jsonb_set(v_item, '{url}', to_jsonb(coalesce(v_item->>'blurred','')));
+          end if;
         end if;
-        v_items := v_items || (v_item - 'blurred' - 'blurredFor');
+        v_items := v_items || (v_item - 'blurred' - 'blurredFor'
+                               - 'blurredVideoUrl' - 'blurredVideoFor');
       end loop;
       v_step := jsonb_set(v_step, '{items}', v_items);
     end if;
     if v_step->>'type' = 'checkout' then
       v_step := v_step - 'pixCode' - 'provider' - 'webhook' - 'returnUrl';
     end if;
-    v_steps := v_steps || (v_step - 'blurred' - 'blurredFor');
+    v_steps := v_steps || (v_step - 'blurred' - 'blurredFor'
+                           - 'blurredVideoUrl' - 'blurredVideoFor');
   end loop;
   return jsonb_set(p_data, '{steps}', v_steps);
 end $$;
