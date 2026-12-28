@@ -326,12 +326,23 @@ function createConversation(opts) {
       else if (step.type === 'animation') {
         /* Etapa só de animações prontas (28/12): modelo escolhido no
            editor, timer ajustável, sem subir vídeo. Ao concluir (com
-           uma segurada curta no estado final), o fluxo avança. */
-        const model = ['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso']
+           uma segurada curta no estado final), o fluxo avança.
+           Modelos novos: sirene de alerta, radar circular e timer
+           regressivo (10 minutos remaining, ajustável). No timer
+           regressivo o padrão é a conversa SEGUIR com o relógio
+           contando no card (urgência sem travar o lead por minutos);
+           ele pode trocar no editor para segurar a etapa até zerar. */
+        const model = ['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso',
+          'sirene','radar','timer-regressivo']
           .includes(step.model) ? step.model : 'barra-desbloqueio';
-        const duracao = Math.min(20, Math.max(3, Number(step.durationSec) || 5));
-        const texto = esc(fillVars(step.text));
+        const textoPadrao = {
+          'sirene': '🚨 Atenção!', 'radar': 'Localizando...',
+          'timer-regressivo': '⏰ Tempo restante',
+        }[model];
+        const texto = esc(fillVars(step.text || textoPadrao || ''));
         const circulo = model === 'circulo-desbloqueio' || model === 'sucesso';
+        const minutos = Math.min(60, Math.max(1, Math.round(Number(step.countdownMin) || 10)));
+        const mmss = seg => `${String(Math.floor(seg / 60)).padStart(2, '0')}:${String(seg % 60).padStart(2, '0')}`;
         const el = add(`<div class="animationCard animation-${model}">
           <div class="animationText">${texto}</div>
           ${circulo ? `<div class="animationCircleWrap">
@@ -347,54 +358,120 @@ function createConversation(opts) {
               <span class="animationShield">🛡️</span></div>
             <div class="track"><div class="fill" style="width:0%"></div></div>
             <div class="progressPct">0%</div>`
+          : model === 'sirene' ? `<div class="animationSirenWrap" aria-hidden="true">
+              <span class="sirenBeams"></span>
+              <span class="sirenGlow"></span><span class="sirenGlow g2"></span>
+              <span class="sirenIcon">🚨</span></div>
+            <div class="track"><div class="fill" style="width:0%;background:hsl(0 85% 45%)"></div></div>
+            <div class="progressPct" style="color:hsl(0 85% 58%)">0%</div>`
+          : model === 'radar' ? `<div class="animationRadarWrap" aria-hidden="true">
+              <span class="radarSweep"></span>
+              <span class="radarBlip b1"></span><span class="radarBlip b2"></span>
+              <span class="radarBlip b3"></span><span class="radarCenter"></span></div>
+            <div class="track"><div class="fill" style="width:0%;background:hsl(140 85% 42%)"></div></div>
+            <div class="progressPct" style="color:hsl(140 85% 55%)">0%</div>`
+          : model === 'timer-regressivo' ? `<div class="animationCountdown" role="timer"
+              aria-label="Tempo restante">${mmss(minutos * 60)}</div>
+            <div class="animationRemaining">remaining</div>
+            <div class="track"><div class="fill" style="width:100%;background:hsl(140 85% 42%)"></div></div>`
           : `<div class="track"><div class="fill" style="width:0%;background:hsl(0 85% 42%)"></div></div>
             <div class="progressFoot"><span class="progressLock" aria-label="Bloqueado">🔒</span>
               <span class="progressPct" style="color:hsl(0 85% 58%)">0%</span></div>`}
         </div>`);
         const fill = el.querySelector('.fill'), pct = el.querySelector('.animationPct, .progressPct'),
               ring = el.querySelector('.animationRing'), icon = el.querySelector('.animationIcon'),
-              lock = el.querySelector('.progressLock'), shield = el.querySelector('.animationShield');
-        const circunferencia = 2 * Math.PI * 52;
-        if (ring) {
-          ring.style.strokeDasharray = String(circunferencia);
-          ring.style.strokeDashoffset = String(circunferencia);
+              lock = el.querySelector('.progressLock'), shield = el.querySelector('.animationShield'),
+              siren = el.querySelector('.sirenIcon'), countdown = el.querySelector('.animationCountdown');
+
+        if (model === 'timer-regressivo') {
+          /* Contagem regressiva: padrão 'seguir' — o card fica
+             contando e a conversa continua na hora (urgência sem
+             travar o lead); 'aguardar' segura a etapa até zerar,
+             escolha dele no editor. Na prévia, a velocidade acelera
+             o relógio para ele conseguir conferir o final. */
+          const aguardar = step.countdownAdvance === 'aguardar';
+          const totalSeg = minutos * 60;
+          const velocidade = getSpeed();
+          const fim = Date.now() + totalSeg * 1000 / velocidade;
+          logEvent('timer_regressivo_exibido', step, `${minutos}min ${aguardar ? 'aguardar' : 'seguir'}`);
+          await new Promise(resolve => {
+            const tick = () => {
+              if (seq !== my || !el.isConnected) return resolve();
+              const restante = Math.max(0, Math.ceil((fim - Date.now()) / 1000 * velocidade));
+              const fracRestante = totalSeg ? restante / totalSeg : 0;
+              /* verde com tempo de sobra, amarelo na metade final,
+                 vermelho piscando no último minuto */
+              const hue = restante <= 60 ? 0 : fracRestante <= 0.5 ? 45 : 140;
+              if (countdown) {
+                countdown.textContent = mmss(restante);
+                countdown.style.color = `hsl(${hue} 85% ${restante <= 60 ? 58 : 55}%)`;
+                countdown.classList.toggle('urgente', restante > 0 && restante <= 60);
+              }
+              if (fill) {
+                fill.style.width = (fracRestante * 100) + '%';
+                fill.style.background = `hsl(${hue} 85% 42%)`;
+              }
+              if (restante > 0) {
+                if (aguardar) setTimeout(tick, 250);
+                else { setTimeout(tick, 250); resolve(); }
+              } else {
+                el.classList.add('done', 'expired');
+                if (countdown) countdown.textContent = '00:00';
+                logEvent('timer_regressivo_zerou', step, `${minutos}min`);
+                resolve();
+              }
+            };
+            tick();
+          });
+          if (seq !== my) return;
+          statusEl.textContent = 'Online';
+        } else {
+          const duracao = Math.min(20, Math.max(3, Number(step.durationSec) || 5));
+          const circunferencia = 2 * Math.PI * 52;
+          if (ring) {
+            ring.style.strokeDasharray = String(circunferencia);
+            ring.style.strokeDashoffset = String(circunferencia);
+          }
+          statusEl.textContent = 'preparando...';
+          const totalMs = duracao * 1000 / getSpeed();
+          await new Promise(resolve => {
+            const inicio = performance.now();
+            const tick = agora => {
+              if (seq !== my) return resolve();
+              const frac = Math.min(1, (agora - inicio) / totalMs);
+              /* desbloqueio: vermelho -> amarelo (metade) -> verde;
+                 verificação/sucesso/radar já nascem em verde;
+                 sirene fica vermelha o tempo todo (alerta) */
+              const hue = model === 'verificacao' || model === 'sucesso' || model === 'radar' ? 140
+                : model === 'sirene' ? 0
+                : frac <= 0.5 ? 45 * (frac / 0.5) : 45 + 95 * ((frac - 0.5) / 0.5);
+              if (fill) { fill.style.width = (frac * 100) + '%'; fill.style.background = `hsl(${hue} 85% 42%)`; }
+              if (ring) {
+                ring.style.strokeDashoffset = String(circunferencia * (1 - frac));
+                ring.style.stroke = `hsl(${hue} 85% 45%)`;
+              }
+              if (pct) { pct.textContent = Math.round(frac * 100) + '%'; pct.style.color = `hsl(${hue} 85% 55%)`; }
+              if (frac < 1) requestAnimationFrame(tick);
+              else resolve();
+            };
+            requestAnimationFrame(tick);
+          });
+          if (seq !== my) return;
+          el.classList.add('done');
+          if (lock) {
+            lock.textContent = '🔓';
+            lock.setAttribute('aria-label', 'Desbloqueado');
+            lock.classList.add('unlocked');
+          }
+          if (icon) { icon.hidden = false; if (pct) pct.hidden = true; }
+          if (shield) shield.textContent = '✅';
+          if (siren) siren.textContent = '✅';
+          scroll();
+          await sleep(1100 / getSpeed());
+          if (seq !== my) return;
+          statusEl.textContent = 'Online';
+          logEvent('animacao_concluida', step, `${model} ${duracao}s`);
         }
-        statusEl.textContent = 'preparando...';
-        const totalMs = duracao * 1000 / getSpeed();
-        await new Promise(resolve => {
-          const inicio = performance.now();
-          const tick = agora => {
-            if (seq !== my) return resolve();
-            const frac = Math.min(1, (agora - inicio) / totalMs);
-            /* desbloqueio: vermelho -> amarelo (metade) -> verde;
-               verificação/sucesso já nascem em verde */
-            const hue = model === 'verificacao' || model === 'sucesso' ? 140
-              : frac <= 0.5 ? 45 * (frac / 0.5) : 45 + 95 * ((frac - 0.5) / 0.5);
-            if (fill) { fill.style.width = (frac * 100) + '%'; fill.style.background = `hsl(${hue} 85% 42%)`; }
-            if (ring) {
-              ring.style.strokeDashoffset = String(circunferencia * (1 - frac));
-              ring.style.stroke = `hsl(${hue} 85% 45%)`;
-            }
-            if (pct) { pct.textContent = Math.round(frac * 100) + '%'; pct.style.color = `hsl(${hue} 85% 55%)`; }
-            if (frac < 1) requestAnimationFrame(tick);
-            else resolve();
-          };
-          requestAnimationFrame(tick);
-        });
-        if (seq !== my) return;
-        el.classList.add('done');
-        if (lock) {
-          lock.textContent = '🔓';
-          lock.setAttribute('aria-label', 'Desbloqueado');
-          lock.classList.add('unlocked');
-        }
-        if (icon) { icon.hidden = false; if (pct) pct.hidden = true; }
-        if (shield) shield.textContent = '✅';
-        scroll();
-        await sleep(1100 / getSpeed());
-        if (seq !== my) return;
-        statusEl.textContent = 'Online';
-        logEvent('animacao_concluida', step, `${model} ${duracao}s`);
       }
       else if (step.type === 'checkout') {
         await renderCheckout(step, add, my);

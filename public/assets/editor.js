@@ -720,13 +720,29 @@ function stepEditor(step, i) {
        <option value="circulo-desbloqueio" ${step.model === 'circulo-desbloqueio' ? 'selected' : ''}>⭕ Círculo de desbloqueio — 0 a 100 + cadeado aberto</option>
        <option value="verificacao" ${step.model === 'verificacao' ? 'selected' : ''}>🛡️ Verificação — escudo pulsando + conferindo</option>
        <option value="sucesso" ${step.model === 'sucesso' ? 'selected' : ''}>✅ Sucesso — círculo verde com check</option>
+       <option value="sirene" ${step.model === 'sirene' ? 'selected' : ''}>🚨 Sirene animada — alerta piscando e girando luz</option>
+       <option value="radar" ${step.model === 'radar' ? 'selected' : ''}>📡 Radar circular — varredura girando com pontos</option>
+       <option value="timer-regressivo" ${step.model === 'timer-regressivo' ? 'selected' : ''}>⏰ Timer regressivo — 10:00 remaining, ajustável</option>
      </select>` +
-    area('Texto da animação', step.text, 'data-k="text"') +
-    `<label>Timer — duração da animação (3 a 20 segundos)</label><select data-k="durationSec">
-       ${Array.from({ length: 18 }, (_, k) => k + 3).map(seg =>
-         `<option value="${seg}" ${Number(step.durationSec) === seg ? 'selected' : ''}>${seg} segundos</option>`).join('')}
-     </select>
-     <div class="ok">Animação pronta, sem subir vídeo: roda na prévia, no Testar e para o visitante, e ao concluir a conversa segue sozinha para a próxima etapa.</div>`;
+    area(step.model === 'timer-regressivo' ? 'Texto acima do timer' : 'Texto da animação',
+      step.text, 'data-k="text"') +
+    (step.model === 'timer-regressivo'
+      ? `<label>Timer regressivo — minutos (começa em ${String(Math.min(60, Math.max(1, Math.round(Number(step.countdownMin) || 10)))).padStart(2, '0')}:00)</label>
+         <select data-k="countdownMin">
+           ${Array.from({ length: 60 }, (_, k) => k + 1).map(min =>
+             `<option value="${min}" ${Number(step.countdownMin || 10) === min ? 'selected' : ''}>${min} minuto${min > 1 ? 's' : ''} — ${String(min).padStart(2, '0')}:00 remaining</option>`).join('')}
+         </select>
+         <label>Quando o timer aparece, a conversa...</label>
+         <select data-k="countdownAdvance">
+           <option value="seguir" ${step.countdownAdvance !== 'aguardar' ? 'selected' : ''}>Segue na hora — o relógio fica contando no card (recomendado)</option>
+           <option value="aguardar" ${step.countdownAdvance === 'aguardar' ? 'selected' : ''}>Segura nesta etapa até o timer zerar</option>
+         </select>
+         <div class="ok">⏰ Contagem regressiva grande no chat, verde com tempo de sobra, amarela na metade final e vermelha piscando no último minuto. No modo recomendado a conversa segue na hora e o relógio continua contando no card, sem travar o lead. Segurando até zerar, ele só avança no 00:00.</div>`
+      : `<label>Timer — duração da animação (3 a 20 segundos)</label><select data-k="durationSec">
+           ${Array.from({ length: 18 }, (_, k) => k + 3).map(seg =>
+             `<option value="${seg}" ${Number(step.durationSec) === seg ? 'selected' : ''}>${seg} segundos</option>`).join('')}
+         </select>
+         <div class="ok">Animação pronta, sem subir vídeo: roda na prévia, no Testar e para o visitante, e ao concluir a conversa segue sozinha para a próxima etapa.</div>`);
   if (step.type === 'checkout') body =
     field('Produto', step.product, 'data-k="product"') +
     field('Preço (R$)', step.price, 'data-k="price" type="number" step="0.01" min="0"') +
@@ -776,7 +792,22 @@ function renderTab() {
         input.oninput = () => {
           const k = input.dataset.k;
           let v = input.type === 'checkbox' ? input.checked : input.value;
-          if (['waitSec','typingSec','blur','blurPhoto','blurVideo','rating','durationSec','price','expiresMin'].includes(k)) v = Number(v);
+          if (['waitSec','typingSec','blur','blurPhoto','blurVideo','rating','durationSec','countdownMin','price','expiresMin'].includes(k)) v = Number(v);
+          /* trocar o modelo de animação troca também o texto padrão,
+             se ele ainda não escreveu um texto próprio */
+          if (k === 'model' && step.type === 'animation') {
+            const padroes = {
+              'barra-desbloqueio': 'Desbloqueando...', 'circulo-desbloqueio': 'Desbloqueando...',
+              'verificacao': 'Verificando...', 'sucesso': 'Concluindo...',
+              'sirene': '🚨 Atenção!', 'radar': 'Localizando...',
+              'timer-regressivo': '⏰ Tempo restante',
+            };
+            if (Object.values(padroes).includes(step.text) || !step.text)
+              step.text = padroes[v] || step.text;
+            step.countdownMin = Math.min(60, Math.max(1, Math.round(Number(step.countdownMin) || 10)));
+            if (!['seguir', 'aguardar'].includes(step.countdownAdvance))
+              step.countdownAdvance = 'seguir';
+          }
           if (k === 'itemsText') {
             const antigos = new Map((step.items || []).map(x => [x.url, x]));
             step.items = v.split('\n').map(s => s.trim()).filter(Boolean)

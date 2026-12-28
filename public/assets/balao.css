@@ -222,5 +222,49 @@ body.visitor .phone{max-width:560px;margin:auto}
 .animationCard.done{box-shadow:0 0 0 1px #25d36688,0 4px 18px #25d36633}
 @keyframes animationPulse{0%{transform:scale(.62);opacity:.9}100%{transform:scale(1.18);opacity:0}}
 @media(prefers-reduced-motion:reduce){.animationPulse,.animationCard.done .animationIcon{animation:none}}
+/* sirene animada: feixes girando + brilho vermelho pulsando */
+.animationSirenWrap{position:relative;width:128px;height:128px;margin:12px auto 8px;display:grid;place-items:center}
+.sirenBeams{position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 0deg,transparent 0deg,#e5393566 28deg,transparent 62deg,transparent 180deg,#e5393566 208deg,transparent 242deg);
+  animation:sirenSpin 1.1s linear infinite}
+.sirenGlow{position:absolute;inset:16px;border:2px solid #e5393588;border-radius:50%;animation:animationPulse 1.1s ease-out infinite}
+.sirenGlow.g2{animation-delay:.55s}
+.sirenIcon{font-size:62px;line-height:1;z-index:1;animation:sirenFlash .55s ease-in-out infinite alternate;
+  filter:drop-shadow(0 0 14px #e53935cc)}
+.animationCard.done .sirenBeams,.animationCard.done .sirenGlow{display:none}
+.animationCard.done .sirenIcon{animation:lockPop .55s ease both;filter:drop-shadow(0 0 14px #25d366aa)}
+@keyframes sirenSpin{to{transform:rotate(360deg)}}
+@keyframes sirenFlash{from{transform:scale(1);opacity:.82}to{transform:scale(1.09);opacity:1}}
+/* radar circular: anéis, cruz, varredura girando e pontos piscando */
+.animationRadarWrap{position:relative;width:152px;height:152px;margin:12px auto 8px;border-radius:50%;
+  overflow:hidden;border:2px solid #25d36699;
+  background:
+    linear-gradient(#25d36633,#25d36633) center/100% 1px no-repeat,
+    linear-gradient(#25d36633,#25d36633) center/1px 100% no-repeat,
+    repeating-radial-gradient(circle at center,transparent 0 23px,#25d36644 23px 24px),
+    radial-gradient(circle at center,#0b2e1f 0%,#071a12 78%)}
+.radarSweep{position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 0deg,#25d366cc 0deg,#25d36655 42deg,transparent 78deg);
+  animation:sirenSpin 2.2s linear infinite}
+.radarBlip{position:absolute;width:9px;height:9px;border-radius:50%;background:#4dff9d;
+  box-shadow:0 0 10px #25d366;animation:radarBlip 2.2s ease-out infinite}
+.radarBlip.b1{left:66%;top:30%}
+.radarBlip.b2{left:30%;top:62%;animation-delay:.7s}
+.radarBlip.b3{left:56%;top:74%;animation-delay:1.4s}
+.radarCenter{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;
+  background:#4dff9d;box-shadow:0 0 10px #25d366}
+.animationCard.done .radarSweep{animation:none;opacity:.35}
+@keyframes radarBlip{0%,100%{opacity:.15;transform:scale(.7)}18%{opacity:1;transform:scale(1.25)}55%{opacity:.35}}
+/* timer regressivo: relógio grande 10:00 remaining, barra drenando */
+.animationCountdown{font-size:58px;font-weight:800;text-align:center;line-height:1.08;
+  font-variant-numeric:tabular-nums;letter-spacing:2px;margin-top:8px;
+  color:hsl(140 85% 55%);text-shadow:0 0 18px #0006}
+.animationCountdown.urgente{animation:countdownUrgent .6s ease-in-out infinite alternate}
+.animationRemaining{text-align:center;font-size:13px;letter-spacing:4px;text-transform:uppercase;
+  opacity:.75;margin:0 0 10px}
+.animationCard.expired{box-shadow:0 0 0 1px #e5393588,0 4px 18px #e5393533}
+@keyframes countdownUrgent{from{transform:scale(1)}to{transform:scale(1.045)}}
+@media(prefers-reduced-motion:reduce){
+  .sirenBeams,.sirenGlow,.sirenIcon,.radarSweep,.radarBlip,.animationCountdown.urgente{animation:none}}
 .phone[data-theme=light] .animationCard{color:#111b21}
 .phone[data-theme=glass] .animationCard{background:color-mix(in srgb,var(--bubble-bot) 46%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);border:1px solid #ffffff30;box-shadow:0 4px 18px #0006}

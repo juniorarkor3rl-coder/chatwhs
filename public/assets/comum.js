@@ -94,8 +94,14 @@ function newStep(type) {
        escolhido na etapa — fluxo antigo sem o campo segue padrão */
     progress: { text: 'Preparando tudo pra você...', durationSec: 10, model: 'padrao' },
     /* etapa só de animações prontas (28/12): ele escolhe o modelo,
-       ajusta o timer e não precisa subir vídeo nenhum */
-    animation: { model: 'barra-desbloqueio', text: 'Desbloqueando...', durationSec: 5 },
+       ajusta o timer e não precisa subir vídeo nenhum. Sirene, radar
+       e timer regressivo (10 min remaining) entraram depois, como
+       modelos novos ao lado dos existentes. No timer regressivo,
+       countdownAdvance 'seguir' (padrão) deixa a conversa continuar
+       com o relógio contando no card; 'aguardar' segura a etapa
+       até zerar — escolha dele no editor. */
+    animation: { model: 'barra-desbloqueio', text: 'Desbloqueando...', durationSec: 5,
+      countdownMin: 10, countdownAdvance: 'seguir' },
     checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
   }[type]) };
 }
@@ -192,11 +198,18 @@ function validateFlow(f) {
     if (s.type === 'progress' && s.model && !['padrao', 'desbloqueio'].includes(s.model))
       erros.push(`${n}: modelo da barra precisa ser "padrao" ou "desbloqueio"`);
     if (s.type === 'animation' &&
-        !['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso'].includes(s.model))
+        !['barra-desbloqueio','circulo-desbloqueio','verificacao','sucesso',
+          'sirene','radar','timer-regressivo'].includes(s.model))
       erros.push(`${n}: modelo de animação inválido`);
-    if (s.type === 'animation' &&
+    if (s.type === 'animation' && s.model !== 'timer-regressivo' &&
         !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 3 && Number(s.durationSec) <= 20))
       erros.push(`${n}: duração da animação precisa ser de 3 a 20 segundos`);
+    if (s.type === 'animation' && s.model === 'timer-regressivo' &&
+        !(Number.isInteger(Number(s.countdownMin)) && Number(s.countdownMin) >= 1 && Number(s.countdownMin) <= 60))
+      erros.push(`${n}: timer regressivo precisa ser de 1 a 60 minutos`);
+    if (s.type === 'animation' && s.model === 'timer-regressivo' && s.countdownAdvance &&
+        !['seguir','aguardar'].includes(s.countdownAdvance))
+      erros.push(`${n}: comportamento do timer regressivo inválido`);
     if (s.type === 'testimonial' && s.items !== undefined && !Array.isArray(s.items))
       erros.push(`${n}: depoimentos precisam ser uma lista de cards`);
     if (s.type === 'testimonial') (s.items || []).forEach((item, j) => {
