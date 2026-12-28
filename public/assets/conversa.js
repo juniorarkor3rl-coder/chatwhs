@@ -51,16 +51,21 @@ function createConversation(opts) {
         for (const item of items) {
           const blur = step.type === 'photo' ? step.blur : (item.kind === 'image' ? step.blurPhoto : step.blurVideo);
           const cell = document.createElement('button'); cell.className = 'cell';
-          if (!item.url || (item.kind === 'video' && blur > 0)) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
+          /* Mídia protegida: item.url aqui já é SÓ a derivada borrada
+             (foto borrada ou capa borrada do vídeo), nunca o original.
+             Ela aparece borrada no chat e amplia borrada ao tocar. */
+          if (!item.url) cell.innerHTML = `<span class="badge">🔒 Protegido</span>`;
+          else if (item.kind === 'video' && blur > 0)
+            cell.innerHTML = `<img class="borrada" src="${esc(item.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>${stamp()}`;
           else if (item.kind === 'video') cell.innerHTML = `<video src="${esc(item.url)}" preload="metadata" playsinline></video>${stamp()}`;
-          else cell.innerHTML = `${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}<img src="${esc(item.url)}" alt="">${stamp()}`;
+          else cell.innerHTML = `<img${blur > 0 ? ' class="borrada"' : ''} src="${esc(item.url)}" alt="">${blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}${stamp()}`;
           cell.onclick = () => {
-            if (!item.url || (item.kind === 'video' && blur > 0))
+            if (!item.url)
               return openLightbox('<div style="font-size:64px">🔒</div>', 'Conteúdo protegido. O original não foi enviado.');
-            if (item.kind === 'video')
+            if (item.kind === 'video' && blur <= 0)
               return openLightbox(`<video src="${esc(item.url)}" controls autoplay playsinline></video>`, '');
-            openLightbox(`<img src="${esc(item.url)}" alt="">`,
-              blur > 0 ? '🔒 Versão protegida — o original não foi enviado para o seu aparelho.' : '');
+            openLightbox(`<img${blur > 0 ? ' class="borradaZoom"' : ''} src="${esc(item.url)}" alt="">`,
+              blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado para o seu aparelho.' : '');
           };
           album.append(cell);
         }
@@ -69,18 +74,19 @@ function createConversation(opts) {
       else if (step.type === 'testimonial') {
         const el = add(`<div class="testimonial">
           <div class="media">${step.url
-            ? (step.kind === 'video' && step.blur > 0 ? '<span class="badge">🔒 Protegido</span>'
+            ? (step.kind === 'video' && step.blur > 0
+               ? `<img class="borrada" src="${esc(step.url)}" alt=""><span class="badge">🔒 Protegido</span><span class="playLock">▶</span>`
                : step.kind === 'video' ? `<video src="${esc(step.url)}" controls preload="metadata" playsinline></video>`
-               : `${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}<img src="${esc(step.url)}" alt="">`)
+               : `<img${step.blur > 0 ? ' class="borrada"' : ''} src="${esc(step.url)}" alt="">${step.blur > 0 ? '<span class="badge">🔒 Protegido</span>' : ''}`)
             : '<span class="badge">🔒 Protegido</span>'}</div>
           ${step.rating ? `<div class="stars">${'★'.repeat(step.rating)}${'☆'.repeat(5 - step.rating)}</div>` : ''}
           <div class="caption">${esc(step.caption)}</div>
           <div class="author">— ${esc(step.author)}${step.city ? ' · ' + esc(step.city) : ''} ${stamp()}</div></div>`);
         logEvent('depoimento_exibido', step, step.author || '');
         const media = el.querySelector('.media');
-        if (media && step.kind === 'image' && step.url) media.onclick = () =>
-          openLightbox(`<img src="${esc(step.url)}" alt="">`,
-            step.blur > 0 ? '🔒 Versão protegida — o original não foi enviado.' : esc(step.caption));
+        if (media && step.url && (step.kind === 'image' || step.blur > 0)) media.onclick = () =>
+          openLightbox(`<img${step.blur > 0 ? ' class="borradaZoom"' : ''} src="${esc(step.url)}" alt="">`,
+            step.blur > 0 ? '🔒 Versão protegida — ampliada, mas continua borrada. O original não foi enviado.' : esc(step.caption));
       }
       else if (step.type === 'buttons') {
         add(`<div class="bubble">${esc(fillVars(step.text))}${stamp()}</div>`);

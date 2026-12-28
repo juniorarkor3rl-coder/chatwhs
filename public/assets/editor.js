@@ -65,25 +65,117 @@ $('#btnFlows').onclick = async () => {
 };
 $('#btnNew').onclick = () => { flow = exampleFlow(); slug = ''; published = false; renderTab(); preview(); };
 
-/* ---------- desfoque protegido (derivada no servidor) ---------- */
+/* ---------- desfoque protegido (derivada borrada no servidor) ----------
+   Foto enviada do computador vira WebP, que o servidor não decodifica
+   direto; e vídeo protegido precisa de capa. Então o editor (que já
+   tem o original do dono) só converte o formato / extrai um quadro do
+   vídeo e manda esse quadro para a função balao-media-blur, que faz
+   o desfoque no servidor. O lead só recebe a derivada borrada.
+   Falha NUNCA fica cacheada: derivada vazia é tentada de novo. */
+const derivadasEmCurso = new Map();
+
+function quadroParaServidor(desenhavel, largura, altura) {
+  const escala = Math.min(1, 960 / Math.max(largura, altura));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(largura * escala));
+  canvas.height = Math.max(1, Math.round(altura * escala));
+  canvas.getContext('2d').drawImage(desenhavel, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+async function fotoConvertida(url) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  await new Promise((ok, erro) => { img.onload = ok; img.onerror = erro; img.src = url; });
+  return quadroParaServidor(img, img.naturalWidth, img.naturalHeight);
+}
+async function capaDoVideo(url) {
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  await new Promise((ok, erro) => {
+    const limite = setTimeout(() => erro(new Error('tempo esgotado')), 20000);
+    video.onloadedmetadata = () => {
+      const alvo = Math.min(1, (video.duration || 2) / 2);
+      video.onseeked = () => { clearTimeout(limite); ok(); };
+      try { video.currentTime = alvo; } catch { clearTimeout(limite); ok(); }
+    };
+    video.onerror = () => { clearTimeout(limite); erro(new Error('não carregou')); };
+    video.src = url;
+  });
+  if (!video.videoWidth) throw new Error('vídeo sem imagem');
+  return quadroParaServidor(video, video.videoWidth, video.videoHeight);
+}
+async function gerarDerivada(url, kind, blur) {
+  const tentativas = [];
+  if (kind === 'video') {
+    tentativas.push(async () => ({ imageDataUrl: await capaDoVideo(url) }));
+  } else {
+    /* WebP/AVIF (upload do computador) o servidor não lê pela URL:
+       converte aqui primeiro. Link externo sem CORS cai para o
+       servidor buscar a URL, como antes. */
+    if (/\.(webp|avif)(\?|$)/i.test(url) || url.includes('/balao-media/'))
+      tentativas.push(async () => ({ imageDataUrl: await fotoConvertida(url) }));
+    tentativas.push(async () => ({ url }));
+    tentativas.push(async () => ({ imageDataUrl: await fotoConvertida(url) }));
+  }
+  let ultimoErro = null;
+  for (const montar of tentativas) {
+    try {
+      const corpo = await montar();
+      const { ok, data } = await edgeFn('balao-media-blur', { hash: adminHash, blur, ...corpo });
+      if (ok && data?.dataUrl) return data.dataUrl;
+      ultimoErro = new Error(data?.error || 'servidor recusou');
+    } catch (e) { ultimoErro = e; }
+  }
+  throw ultimoErro || new Error('não foi possível gerar a versão borrada');
+}
 async function ensureDerivatives() {
   const jobs = [];
-  const pedir = (holder, url, blur) => {
-    const chave = `${url}|${blur}`;
-    if (blur > 0 && url && holder.blurredFor !== chave) {
-      jobs.push(edgeFn('balao-media-blur', { hash: adminHash, url, blur }).then(({ ok, data }) => {
-        if (ok && data?.dataUrl) { holder.blurred = data.dataUrl; holder.blurredFor = chave; }
-        else { holder.blurred = ''; holder.blurredFor = chave; }
-      }));
+  const pedir = (holder, url, kind, blur) => {
+    const chave = `${url}|${kind}|${blur}`;
+    if (!(blur > 0 && url)) return;
+    /* aceita também a chave antiga (url|blur) de derivada já gerada */
+    if (holder.blurred && (holder.blurredFor === chave || holder.blurredFor === `${url}|${blur}`)) {
+      holder.blurredFor = chave; return;
     }
+    if (!derivadasEmCurso.has(chave)) {
+      derivadasEmCurso.set(chave, gerarDerivada(url, kind, blur)
+        .finally(() => derivadasEmCurso.delete(chave)));
+    }
+    jobs.push(derivadasEmCurso.get(chave).then(dataUrl => {
+      holder.blurred = dataUrl; holder.blurredFor = chave; delete holder.blurredError;
+    }).catch(e => {
+      /* falhou: não cacheia a falha (tenta de novo na próxima prévia).
+         Derivada anterior da MESMA mídia continua valendo. */
+      if (!holder.blurredFor?.startsWith(`${url}|`)) {
+        holder.blurred = ''; delete holder.blurredFor;
+      }
+      holder.blurredError = e.message;
+    }));
   };
   for (const step of flow.steps) {
-    if (step.type === 'photo' || (step.type === 'testimonial' && step.kind === 'image'))
-      pedir(step, step.url, step.blur || 0);
+    if (step.type === 'photo') pedir(step, step.url, 'image', step.blur || 0);
+    if (step.type === 'testimonial') pedir(step, step.url, step.kind, step.blur || 0);
     if (step.type === 'album') for (const item of step.items || [])
-      if (item.kind === 'image') pedir(item, item.url, step.blurPhoto || 0);
+      pedir(item, item.url, item.kind,
+        item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0);
   }
   await Promise.all(jobs);
+}
+/* quantas mídias protegidas ainda estão sem derivada borrada */
+function derivadasFaltando() {
+  let faltam = 0;
+  const conferir = (holder, url, blur) => {
+    if (blur > 0 && url && !holder.blurred) faltam++;
+  };
+  for (const step of flow.steps) {
+    if (step.type === 'photo' || step.type === 'testimonial')
+      conferir(step, step.url, step.blur || 0);
+    if (step.type === 'album') for (const item of step.items || [])
+      conferir(item, item.url,
+        item.kind === 'video' ? step.blurVideo || 0 : step.blurPhoto || 0);
+  }
+  return faltam;
 }
 /* Cópia da prévia: igual ao que o lead recebe (sem originais borrados) */
 function visitorFlow() {
@@ -94,8 +186,8 @@ function visitorFlow() {
       const blur = item.kind === 'image' ? step.blurPhoto : step.blurVideo;
       if (blur > 0) item.url = item.blurred || '';
     }
-    delete step.blurred; delete step.blurredFor;
-    (step.items || []).forEach(i => { delete i.blurred; delete i.blurredFor; });
+    delete step.blurred; delete step.blurredFor; delete step.blurredError;
+    (step.items || []).forEach(i => { delete i.blurred; delete i.blurredFor; delete i.blurredError; });
   }
   return copy;
 }
@@ -108,6 +200,12 @@ $('#btnSave').onclick = async e => {
   e.target.disabled = true; e.target.textContent = 'Salvando...';
   try {
     await ensureDerivatives();
+    const faltam = derivadasFaltando();
+    if (faltam && !confirm(`Não consegui gerar a versão borrada de ${faltam} mídia(s) protegida(s). ` +
+      'No chat do visitante ela apareceria só com o selo 🔒, sem a imagem borrada. Salvar mesmo assim?')) {
+      e.target.disabled = false; e.target.textContent = 'Salvar';
+      return;
+    }
     await rpc('balao_save_flow', {
       p_hash: adminHash, p_slug: slug, p_name: flow.projectName,
       p_data: flow, p_published: published,
@@ -338,7 +436,7 @@ function stepEditor(step, i) {
     uploadRow('photo', 'Enviar foto(s) do computador', 'image/*', true) +
     `<label>Desfoque protegido: <b>${step.blur || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blur" value="${step.blur || 0}">
-     ${step.blur > 0 ? '<div class="ok">🔒 Protegida: ao salvar, o servidor gera a versão borrada; o lead nunca recebe o original.</div>' : ''}`;
+     ${step.blur > 0 ? '<div class="ok">🔒 Protegida: aparece borrada no chat e amplia borrada; o lead nunca recebe o original.</div>' : ''}`;
   if (step.type === 'album') body =
     uploadRow('album', 'Enviar várias fotos/vídeos de uma vez', 'image/*,video/*', true) +
     ((step.items || []).length ? `<div class="albumThumbs">${step.items.map((item, j) =>
@@ -351,7 +449,7 @@ function stepEditor(step, i) {
      <input type="range" min="0" max="30" data-k="blurPhoto" value="${step.blurPhoto || 0}">
      <label>Desfoque dos vídeos: <b>${step.blurVideo || 0}px</b></label>
      <input type="range" min="0" max="30" data-k="blurVideo" value="${step.blurVideo || 0}">
-     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido: foto borrada gerada no servidor; vídeo borrado vira capa protegida, sem reproduzir.</div>' : ''}`;
+     ${(step.blurPhoto > 0 || step.blurVideo > 0) ? '<div class="ok">🔒 Protegido: foto aparece borrada no chat; vídeo vira capa borrada, sem reproduzir. Tocando, amplia borrado.</div>' : ''}`;
   if (step.type === 'testimonial') body =
     `<label>Tipo de mídia</label><select data-k="kind">
        <option value="image" ${step.kind === 'image' ? 'selected' : ''}>Foto</option>

@@ -2,6 +2,12 @@
 // O editor pede a derivada ao salvar; o lead só recebe a derivada
 // (a RPC balao_get_public_flow troca a URL original por ela).
 // Original nunca é entregue ao visitante. Exige senha do admin (hash).
+// Dois jeitos de entrada:
+//  - { url }: servidor busca a imagem (JPEG/PNG/GIF/BMP).
+//  - { imageDataUrl }: o editor manda um quadro JPEG já convertido —
+//    é o caminho da foto enviada do computador (WebP, que esta função
+//    não decodifica pela URL) e da capa do vídeo protegido. Quem
+//    borra continua sendo o servidor; o original é do dono, no editor.
 import { Image } from "https://deno.land/x/imagescript@1.2.15/mod.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -70,15 +76,27 @@ async function buscarImagem(rawUrl: string): Promise<Uint8Array> {
   throw new Error("Redirects demais");
 }
 
+function bytesDoDataUrl(dataUrl: string): Uint8Array {
+  const m = /^data:image\/(jpeg|png|gif|bmp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!m) throw new Error("Quadro inválido: envie JPEG ou PNG");
+  const bin = atob(m[2]);
+  if (bin.length > 6 * 1024 * 1024) throw new Error("Quadro maior que 6 MB");
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { hash, url, blur } = await req.json();
+    const { hash, url, imageDataUrl, blur } = await req.json();
     if (!(await rpc("verify_admin", { p_hash: hash }))) {
       return Response.json({ error: "Senha inválida" }, { status: 401, headers: cors });
     }
     const raio = Math.min(40, Math.max(4, Number(blur) || 12));
-    const bytes = await buscarImagem(String(url ?? ""));
+    const bytes = imageDataUrl
+      ? bytesDoDataUrl(String(imageDataUrl))
+      : await buscarImagem(String(url ?? ""));
     const img = await Image.decode(bytes);
     const escala = Math.min(1, 480 / img.width);
     if (escala < 1) img.resize(Math.max(24, Math.round(img.width * escala)), Image.RESIZE_AUTO);

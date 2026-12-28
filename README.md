@@ -60,4 +60,7 @@ acima disso, é comprimido no navegador (leva o tempo do vídeo, até
 bucket `balao-media` do Supabase Storage, com escrita só pela função
 `balao-media-upload` após conferir a senha do admin; o fluxo guarda
 só a URL. O campo de link continua funcionando, e mídia com desfoque
-segue protegida: o visitante recebe só a derivada borrada.
+segue protegida: foto aparece borrada no chat (agrupada de 2 em 2 no
+álbum) e amplia borrada ao tocar; vídeo vira capa borrada, sem
+reproduzir. O visitante recebe só a derivada borrada gerada no
+servidor, nunca o original.
