@@ -94,13 +94,15 @@ function derivadaLocal(desenhavel, largura, altura, blur) {
   const nivel = Math.min(30, Math.max(1, Number(blur) || 12));
   const alvoMini = Math.max(16, Math.round(240 * Math.exp(-nivel / 11)));
   const escalaMini = Math.min(1, alvoMini / Math.max(largura, altura));
-  mini.width = Math.max(8, Math.round(largura * escalaMini));
-  mini.height = Math.max(8, Math.round(altura * escalaMini));
+  /* sem mínimo por lado: mínimo fixo deformava foto muito panorâmica
+     ou muito em pé; a proporção original manda (28/12) */
+  mini.width = Math.max(1, Math.round(largura * escalaMini));
+  mini.height = Math.max(1, Math.round(altura * escalaMini));
   mini.getContext('2d').drawImage(desenhavel, 0, 0, mini.width, mini.height);
   const saida = document.createElement('canvas');
   const escalaSaida = Math.min(1, 360 / Math.max(largura, altura));
-  saida.width = Math.max(24, Math.round(largura * escalaSaida));
-  saida.height = Math.max(24, Math.round(altura * escalaSaida));
+  saida.width = Math.max(1, Math.round(largura * escalaSaida));
+  saida.height = Math.max(1, Math.round(altura * escalaSaida));
   const ctx = saida.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   try { ctx.filter = `blur(${(nivel * 0.55).toFixed(1)}px)`; } catch {}

@@ -78,9 +78,16 @@ input[type=range]{padding:0;accent-color:#00a884}
 #testMode .phone{max-width:520px;margin:auto}
 #lightbox{position:fixed;inset:0;background:#000e;z-index:1000;display:grid;place-items:center;padding:20px}
 #lightbox[hidden]{display:none}
-#lightboxBody img,#lightboxBody video{max-width:min(94vw,900px);max-height:82dvh;border-radius:14px;display:block}
-/* ampliação da protegida: maior, mas continua borrada */
-#lightboxBody img.borradaZoom{width:min(94vw,900px)}
+/* ampliação fiel ao original (28/12): a mídia cabe inteira na tela
+   mantendo a proporção — nunca estica nem deforma. Antes, a borrada
+   tinha largura forçada em 94vw com altura limitada a 82dvh: foto
+   em pé batia no limite de altura e deformava. */
+#lightboxBody{display:grid;place-items:center;max-width:94vw;max-height:82dvh}
+#lightboxBody img,#lightboxBody video{width:auto;height:auto;max-width:min(94vw,900px);max-height:82dvh;object-fit:contain;border-radius:14px;display:block}
+/* ampliação da protegida: maior (a derivada é pequena e amplia),
+   mas continua borrada e na proporção original — object-fit:contain
+   encaixa a imagem inteira na caixa sem esticar */
+#lightboxBody img.borradaZoom{width:min(94vw,900px);height:82dvh;object-fit:contain}
 /* X de fechar: grande, redondo e sempre por cima da mídia,
    fácil de tocar no celular (área de toque de 56px) */
 #lightboxClose{position:fixed;z-index:1001;width:56px;height:56px;padding:0;
