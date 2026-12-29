@@ -491,12 +491,10 @@ function createConversation(opts) {
       <div class="small">Pague com Pix aqui mesmo na conversa.</div>
       <div class="bumps"></div>
       <div class="total"></div>
-      <div class="dados">
-        <input name="nome" placeholder="Nome completo" autocomplete="name">
-        <input name="email" placeholder="E-mail" type="email" autocomplete="email">
-        <input name="cpf" placeholder="CPF (só números)" inputmode="numeric" autocomplete="off">
-        <input name="telefone" placeholder="WhatsApp com DDD" inputmode="tel" autocomplete="tel">
-      </div>
+      <!-- Sem formulário: o lead não informa nome/e-mail/CPF/telefone.
+           A gateway exige dados do pagador; eles são fixos/gerados no
+           servidor (configuráveis no editor) e nunca aparecem aqui.
+           Na tela só produto, bumps, valor, QR code e copia e cola. -->
       <button class="gerar primary">Gerar Pix</button>
       <div class="pixArea" hidden>
         <canvas width="220" height="220"></canvas>
@@ -525,7 +523,6 @@ function createConversation(opts) {
       el.querySelector('.bumps').append(label);
     });
     refresh();
-    if (vars.telefoneDigits) el.querySelector('[name=telefone]').value = vars.telefoneDigits;
     statusEl.textContent = 'aguardando pagamento';
 
     await new Promise(resolve => {
@@ -553,22 +550,18 @@ function createConversation(opts) {
 
       el.querySelector('.gerar').onclick = async e => {
         erro('');
-        const dados = Object.fromEntries([...el.querySelectorAll('.dados input')].map(i => [i.name, i.value.trim()]));
         if (!realCheckout) {
           // Prévia do editor: simulação marcada, nunca finge venda real.
           logEvent('pagamento_simulado', step, step.product);
           add(`<div class="bubble">[Prévia] Pix de exemplo gerado — nenhum pagamento real.${stamp()}</div>`);
           return finish();
         }
-        const telOk = validPhone(dados.telefone, true);
-        if (!telOk) return erro('WhatsApp inválido: informe DDD + celular de 11 dígitos (ex.: 11 98765-4321).');
-        dados.telefone = telOk.digits;
         e.target.disabled = true; e.target.textContent = 'Gerando seu Pix...';
         try {
           if (!orderCode) {
             const order = await rpc('balao_create_order', {
               p_slug: slug, p_step_id: step.id, p_bumps: [...chosen],
-              p_customer: dados, p_session: sessionId, p_admin_hash: adminHash,
+              p_customer: {}, /* pagador fixo/gerado no servidor */ p_session: sessionId, p_admin_hash: adminHash,
             });
             orderCode = order.code;
             el.querySelector('.total').textContent = brl(order.total_cents / 100);
@@ -580,7 +573,6 @@ function createConversation(opts) {
           }
           const code = data.pix.copy_paste;
           el.querySelector('.pixArea').hidden = false;
-          el.querySelector('.dados').hidden = true;
           e.target.hidden = true;
           el.querySelectorAll('.bump input').forEach(i => i.disabled = true);
           el.querySelector('textarea').value = code;

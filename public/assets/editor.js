@@ -748,6 +748,11 @@ function stepEditor(step, i) {
     field('Preço (R$)', step.price, 'data-k="price" type="number" step="0.01" min="0"') +
     area('Order bumps (um por linha: Rótulo | descrição | preço)', (step.bumps || []).map(b => `${b.label} | ${b.desc} | ${b.price}`).join('\n'), 'data-k="bumpsText"') +
     field('Expira em (minutos)', step.expiresMin, 'data-k="expiresMin" type="number" min="1"') +
+    '<div class="ok">O lead NÃO preenche nome, e-mail, CPF nem telefone: na tela dele só aparecem valor, QR code e Pix copia e cola. A gateway exige dados do pagador para criar a cobrança, então eles vão fixos daqui (ou gerados no servidor, se deixar em branco) e nunca são exibidos ao visitante.</div>' +
+    field('Pagador fixo — nome (opcional)', step.payerName || '', 'data-k="payerName" placeholder="Em branco = gerado no servidor"') +
+    field('Pagador fixo — e-mail (opcional)', step.payerEmail || '', 'data-k="payerEmail" type="email" placeholder="Em branco = gerado no servidor"') +
+    field('Pagador fixo — CPF/CNPJ (opcional)', step.payerDocument || '', 'data-k="payerDocument" inputmode="numeric" placeholder="Em branco = gerado no servidor"') +
+    field('Pagador fixo — telefone com DDD (opcional)', step.payerPhone || '', 'data-k="payerPhone" inputmode="tel" placeholder="Em branco = gerado no servidor"') +
     '<div class="ok">Pix real no gateway ativo das lojas (CloudPag principal). Total recalculado no servidor; a conversa só continua após confirmação do pagamento.</div>';
   return `<div class="step" data-i="${i}">
     <div class="stepHead"><b>${i + 1}. ${STEP_TYPES[step.type]}</b>

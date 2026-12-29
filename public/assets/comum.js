@@ -102,7 +102,8 @@ function newStep(type) {
        até zerar — escolha dele no editor. */
     animation: { model: 'barra-desbloqueio', text: 'Desbloqueando...', durationSec: 5,
       countdownMin: 10, countdownAdvance: 'seguir' },
-    checkout: { product: '', price: 0, bumps: [], expiresMin: 15 }
+    checkout: { product: '', price: 0, bumps: [], expiresMin: 15,
+      payerName: '', payerEmail: '', payerDocument: '', payerPhone: '' }
   }[type]) };
 }
 
@@ -191,6 +192,16 @@ function validateFlow(f) {
       if (!(Number(s.price) >= 5)) erros.push(`${n}: preço do checkout precisa ser pelo menos R$ 5,00`);
       if (!Array.isArray(s.bumps) || s.bumps.length > 2) erros.push(`${n}: bumps precisa ser lista com no máximo 2`);
       (s.bumps || []).forEach(b => { if (!(Number(b.price) > 0)) erros.push(`${n}: bump "${b.label}" sem preço válido`); });
+      /* pagador fixo é opcional (em branco = gerado no servidor);
+         se preencher, o formato precisa ser válido pra gateway aceitar */
+      if (s.payerEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.payerEmail))
+        erros.push(`${n}: e-mail do pagador fixo inválido`);
+      const doc = String(s.payerDocument || '').replace(/\D/g, '');
+      if (doc && ![11, 14].includes(doc.length))
+        erros.push(`${n}: CPF/CNPJ do pagador fixo precisa ter 11 ou 14 dígitos`);
+      const tel = String(s.payerPhone || '').replace(/\D/g, '');
+      if (tel && ![10, 11].includes(tel.length))
+        erros.push(`${n}: telefone do pagador fixo precisa ter DDD + 10 ou 11 dígitos`);
     }
     if (s.type === 'progress' &&
         !(Number.isInteger(Number(s.durationSec)) && Number(s.durationSec) >= 5 && Number(s.durationSec) <= 20))

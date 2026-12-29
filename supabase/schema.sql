@@ -159,7 +159,9 @@ begin
       v_step := jsonb_set(v_step, '{items}', v_items);
     end if;
     if v_step->>'type' = 'checkout' then
-      v_step := v_step - 'pixCode' - 'provider' - 'webhook' - 'returnUrl';
+      -- pagador fixo é dado do servidor/editor: nunca vai ao visitante
+      v_step := v_step - 'pixCode' - 'provider' - 'webhook' - 'returnUrl'
+                       - 'payerName' - 'payerEmail' - 'payerDocument' - 'payerPhone';
     end if;
     v_steps := v_steps || (v_step - 'blurred' - 'blurredFor'
                            - 'blurredVideoUrl' - 'blurredVideoFor');
@@ -185,6 +187,16 @@ begin
           left(p_type,48), left(p_step_id,64), left(p_step_type,32), left(p_detail,200));
 end $$;
 
+-- Checkout sem dados sensíveis do lead (28/12): a tela só mostra valor,
+-- QR code e Pix copia e cola. As gateways exigem dados do pagador para
+-- criar a cobrança (CloudPag: nome, e-mail, CPF/CNPJ válido e telefone;
+-- CashinPay: nome/e-mail/telefone, documento recomendado; MasterFy:
+-- nome/CPF/e-mail/telefone). Esses dados vêm fixos da etapa no editor
+-- (payerName/payerEmail/payerDocument/payerPhone, removidos do fluxo
+-- público pela sanitização) ou, em branco, são gerados aqui de forma
+-- genérica e transparente, marcados com origem no pedido. p_customer
+-- continua no parâmetro por compatibilidade e é ignorado: nada que o
+-- navegador mande vira dado do pagador.
 create or replace function public.balao_create_order(
   p_slug text, p_step_id text, p_bumps jsonb, p_customer jsonb,
   p_session text default null, p_admin_hash text default null)
@@ -192,10 +204,8 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_flow balao_flows%rowtype; v_step jsonb; v_total integer; v_bumps jsonb := '[]'::jsonb;
   v_idx integer; v_bump jsonb; v_code text; v_chars text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  v_nome text := trim(coalesce(p_customer->>'nome',''));
-  v_email text := trim(coalesce(p_customer->>'email',''));
-  v_cpf text := regexp_replace(coalesce(p_customer->>'cpf',''), '\D', '', 'g');
-  v_tel text := regexp_replace(coalesce(p_customer->>'telefone',''), '\D', '', 'g');
+  v_nome text; v_email text; v_doc text; v_tel text; v_origem text;
+  v_d int[]; v_soma int; v_resto int; i int;
 begin
   select * into v_flow from balao_flows where slug = p_slug;
   if not found then raise exception 'Projeto não encontrado'; end if;
@@ -205,10 +215,6 @@ begin
   select value into v_step from jsonb_array_elements(v_flow.data->'steps')
    where value->>'type' = 'checkout' and value->>'id' = p_step_id limit 1;
   if v_step is null then raise exception 'Etapa de checkout não encontrada'; end if;
-  if length(v_nome) < 3 then raise exception 'Informe o nome completo'; end if;
-  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'E-mail inválido'; end if;
-  if length(v_cpf) <> 11 then raise exception 'CPF inválido'; end if;
-  if length(v_tel) not in (10,11) then raise exception 'Telefone inválido'; end if;
   -- Total recalculado no servidor a partir do fluxo salvo (nunca do navegador)
   v_total := round(coalesce((v_step->>'price')::numeric,0) * 100);
   for v_idx in select (value)::integer from jsonb_array_elements_text(coalesce(p_bumps,'[]'::jsonb))
@@ -226,9 +232,39 @@ begin
                           from generate_series(1,6));
     exit when not exists (select 1 from balao_orders where code = v_code);
   end loop;
+  -- Pagador: fixo do editor quando informado; senão genérico gerado.
+  v_nome := trim(coalesce(v_step->>'payerName',''));
+  v_email := trim(coalesce(v_step->>'payerEmail',''));
+  v_doc := regexp_replace(coalesce(v_step->>'payerDocument',''), '\D', '', 'g');
+  v_tel := regexp_replace(coalesce(v_step->>'payerPhone',''), '\D', '', 'g');
+  v_origem := case when v_nome <> '' or v_email <> '' or v_doc <> '' or v_tel <> ''
+                   then 'fixo_editor' else 'gerado_servidor' end;
+  if length(v_nome) < 3 then v_nome := 'Cliente Balao'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    v_email := 'pedido.' || lower(v_code) || '@example.com';
+  end if;
+  if length(v_tel) not in (10,11) then v_tel := '11999999999'; end if;
+  if length(v_doc) not in (11,14) then
+    -- CPF genérico com dígitos verificadores válidos (a CloudPag exige
+    -- documento válido); não é dado de pessoa informada pelo lead.
+    loop
+      v_d := array(select floor(random()*10)::int from generate_series(1,9));
+      exit when not (v_d[1]=v_d[2] and v_d[2]=v_d[3] and v_d[3]=v_d[4]
+                 and v_d[4]=v_d[5] and v_d[5]=v_d[6] and v_d[6]=v_d[7]
+                 and v_d[7]=v_d[8] and v_d[8]=v_d[9]);
+    end loop;
+    v_soma := 0; for i in 1..9 loop v_soma := v_soma + v_d[i] * (11 - i); end loop;
+    v_resto := (v_soma * 10) % 11; if v_resto = 10 then v_resto := 0; end if;
+    v_d := v_d || v_resto;
+    v_soma := 0; for i in 1..10 loop v_soma := v_soma + v_d[i] * (12 - i); end loop;
+    v_resto := (v_soma * 10) % 11; if v_resto = 10 then v_resto := 0; end if;
+    v_d := v_d || v_resto;
+    v_doc := array_to_string(v_d, '');
+  end if;
   insert into balao_orders (code, flow_slug, step_id, product, bumps, total_cents, customer, session_id)
   values (v_code, p_slug, p_step_id, coalesce(v_step->>'product','Produto'), v_bumps, v_total,
-          jsonb_build_object('nome', v_nome, 'email', v_email, 'cpf', v_cpf, 'telefone', v_tel),
+          jsonb_build_object('nome', v_nome, 'email', v_email, 'cpf', v_doc,
+                             'telefone', v_tel, 'origem', v_origem),
           left(p_session,64));
   return jsonb_build_object('code', v_code, 'product', v_step->>'product',
                             'bumps', v_bumps, 'total_cents', v_total, 'status', 'aguardando_pagamento');

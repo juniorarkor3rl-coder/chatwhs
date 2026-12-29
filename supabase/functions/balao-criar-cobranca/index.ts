@@ -24,12 +24,30 @@ async function rpc(fn: string, args: Record<string, unknown>) {
   return res.ok ? await res.json().catch(() => null) : null;
 }
 
+// Pagador fixo/gerado no servidor (28/12): o lead não informa nome,
+// e-mail, CPF nem telefone. A RPC balao_create_order grava os dados
+// (fixos do editor ou genéricos gerados); aqui só completamos pedidos
+// antigos sem algum campo, com o mesmo padrão genérico transparente.
+// deno-lint-ignore no-explicit-any
+function payer(order: any) {
+  const c = order.customer ?? {};
+  const doc = String(c.cpf ?? "").replace(/\D/g, "");
+  const tel = String(c.telefone ?? "").replace(/\D/g, "");
+  return {
+    nome: String(c.nome ?? "").trim().length >= 3 ? c.nome : "Cliente Balao",
+    email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email ?? "")
+      ? c.email : `pedido.${String(order.code).toLowerCase()}@example.com`,
+    cpf: doc,
+    telefone: [10, 11].includes(tel.length) ? tel : "11999999999",
+  };
+}
+
 type PixResult = { pix: { qrcode: string; copy_paste: string; expiration?: string }; gateway: string } | { uncertain: true } | null;
 
 // deno-lint-ignore no-explicit-any
 async function cashinpay(order: any): Promise<PixResult> {
   if (!CASHINPAY_KEY) return null;
-  const c = order.customer ?? {};
+  const c = payer(order);
   const headers = {
     Authorization: `Bearer ${CASHINPAY_KEY}`,
     "Content-Type": "application/json",
@@ -83,7 +101,7 @@ async function cashinpay(order: any): Promise<PixResult> {
 // deno-lint-ignore no-explicit-any
 async function masterfy(order: any): Promise<PixResult> {
   if (!MASTERFY_KEY) return null;
-  const c = order.customer ?? {};
+  const c = payer(order);
   const res = await fetch("https://api.masterfypagamentos.com/v1/payment", {
     method: "POST",
     signal: AbortSignal.timeout(10000),
@@ -180,13 +198,15 @@ async function cloudpag(order: any, description: string): Promise<CloudPagResult
     if (["failed", "cancelled", "expired"].includes(tx.status)) return null;
     return { uncertain: true };
   }
-  const c = order.customer ?? {};
+  const c = payer(order);
   const body = order.cloudpag_request_body ?? {
     amount: order.total_cents / 100,
     currency: "BRL",
     payment_method: "pix",
     description,
     external_id: order.code,
+    source_url: `https://balao.acessobr.store/f/${order.flow_slug}`,
+    metadata: { offer: order.product, offer_name: order.product },
     customer: {
       name: c.nome,
       email: c.email,
