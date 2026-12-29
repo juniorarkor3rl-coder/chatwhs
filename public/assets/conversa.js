@@ -497,7 +497,8 @@ function createConversation(opts) {
            Na tela só produto, bumps, valor, QR code e copia e cola. -->
       <button class="gerar primary">Gerar Pix</button>
       <div class="pixArea" hidden>
-        <canvas width="220" height="220"></canvas>
+        <canvas width="264" height="264" role="img" aria-label="QR code do Pix"></canvas>
+        <div class="small qrErro" style="color:#c0392b"></div>
         <label>Pix copia e cola</label>
         <textarea readonly rows="3"></textarea>
         <button class="copy">Copiar código Pix</button>
@@ -534,6 +535,39 @@ function createConversation(opts) {
         resolve();
       };
       const erro = msg => { el.querySelector('.erro').textContent = msg || ''; };
+      /* QR gerado no navegador a partir do copia e cola, com a
+         biblioteca local /assets/qrcode.js. Antes vinha de um CDN
+         cujo arquivo não existia (404): window.QRCode ficava
+         indefinido e o canvas nascia em branco, sem erro na tela. */
+      const drawQr = code => {
+        const canvas = el.querySelector('canvas');
+        const qrErro = el.querySelector('.qrErro');
+        try {
+          if (typeof qrcode !== 'function') throw new Error('gerador de QR não carregou');
+          const qr = qrcode(0, 'M');
+          qr.addData(code);
+          qr.make();
+          const modules = qr.getModuleCount();
+          const quiet = 4;
+          const cell = Math.max(4, Math.floor(264 / (modules + quiet * 2)));
+          const size = cell * (modules + quiet * 2);
+          canvas.width = size; canvas.height = size;
+          canvas.style.width = '220px'; canvas.style.height = '220px';
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+          ctx.fillStyle = '#000000';
+          for (let r = 0; r < modules; r++)
+            for (let c = 0; c < modules; c++)
+              if (qr.isDark(r, c))
+                ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+          qrErro.textContent = '';
+          return true;
+        } catch (err) {
+          qrErro.textContent = 'Não foi possível desenhar o QR code. Use o Pix copia e cola abaixo.';
+          logEvent('qr_falhou', step, String(err?.message || err));
+          return false;
+        }
+      };
 
       async function checkPaid(manual) {
         if (!orderCode || done) return;
@@ -551,9 +585,18 @@ function createConversation(opts) {
       el.querySelector('.gerar').onclick = async e => {
         erro('');
         if (!realCheckout) {
-          // Prévia do editor: simulação marcada, nunca finge venda real.
+          // Prévia do editor: simulação marcada, nunca finge venda
+          // real — mas mostra o QR de exemplo, como o lead veria.
           logEvent('pagamento_simulado', step, step.product);
-          add(`<div class="bubble">[Prévia] Pix de exemplo gerado — nenhum pagamento real.${stamp()}</div>`);
+          const exemplo = 'PREVIA BALAO - EXEMPLO NAO PAGAVEL';
+          el.querySelector('.pixArea').hidden = false;
+          e.target.hidden = true;
+          el.querySelector('textarea').value = exemplo;
+          el.querySelector('.expires').textContent = 'Exemplo da prévia — nenhum pagamento real.';
+          el.querySelector('.copy').disabled = true;
+          el.querySelector('.paid').disabled = true;
+          drawQr(exemplo);
+          scroll();
           return finish();
         }
         e.target.disabled = true; e.target.textContent = 'Gerando seu Pix...';
@@ -576,7 +619,8 @@ function createConversation(opts) {
           e.target.hidden = true;
           el.querySelectorAll('.bump input').forEach(i => i.disabled = true);
           el.querySelector('textarea').value = code;
-          if (window.QRCode) QRCode.toCanvas(el.querySelector('canvas'), code, { width: 220 }).catch(() => {});
+          drawQr(code);
+          scroll();
           logEvent('pix_gerado', step, data.gateway || '');
           let left = (step.expiresMin || 15) * 60;
           if (data.pix.expiration) {
