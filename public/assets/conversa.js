@@ -497,7 +497,7 @@ function createConversation(opts) {
            Na tela só produto, bumps, valor, QR code e copia e cola. -->
       <button class="gerar primary">Gerar Pix</button>
       <div class="pixArea" hidden>
-        <canvas width="264" height="264" role="img" aria-label="QR code do Pix"></canvas>
+        <div class="qrBox" role="img" aria-label="QR code do Pix"></div>
         <div class="small qrErro" style="color:#c0392b"></div>
         <label>Pix copia e cola</label>
         <textarea readonly rows="3"></textarea>
@@ -536,31 +536,43 @@ function createConversation(opts) {
       };
       const erro = msg => { el.querySelector('.erro').textContent = msg || ''; };
       /* QR gerado no navegador a partir do copia e cola, com a
-         biblioteca local /assets/qrcode.js. Antes vinha de um CDN
-         cujo arquivo não existia (404): window.QRCode ficava
-         indefinido e o canvas nascia em branco, sem erro na tela. */
-      const drawQr = code => {
-        const canvas = el.querySelector('canvas');
+         biblioteca local /assets/qrcode.js. Histórico: vinha de um
+         CDN 404 (canvas em branco); a cópia local entrou, mas na
+         tela do Fábio continuou sem QR — a aba dele podia estar com
+         HTML/código de antes da correção (sem a tag do gerador) e,
+         com 2 bumps, o card fica alto e a rolagem para o fim da
+         conversa deixava o QR fora da área visível. Agora:
+         - se o gerador não veio na página, ele é buscado na hora,
+           com endereço novo que fura cache, e o desenho espera;
+         - o QR é SVG (não canvas): não nasce em branco nem perde
+           o desenho se o card for copiado/re-renderizado;
+         - ao gerar, a conversa rola ATÉ o QR, não para o fim;
+         - sucesso e falha vão para o funil (qr_desenhado/qr_falhou),
+           para dar para provar pelo banco o que a tela fez. */
+      const garantirGeradorQr = () => new Promise((resolve, reject) => {
+        if (typeof qrcode === 'function') return resolve();
+        const s = document.createElement('script');
+        s.src = '/assets/qrcode.js?v=20261228-qrfix2';
+        s.onload = () => typeof qrcode === 'function'
+          ? resolve() : reject(new Error('gerador de QR carregou vazio'));
+        s.onerror = () => reject(new Error('gerador de QR não carregou'));
+        document.head.append(s);
+      });
+      const drawQr = async code => {
+        const box = el.querySelector('.qrBox');
         const qrErro = el.querySelector('.qrErro');
         try {
-          if (typeof qrcode !== 'function') throw new Error('gerador de QR não carregou');
+          await garantirGeradorQr();
           const qr = qrcode(0, 'M');
           qr.addData(code);
           qr.make();
-          const modules = qr.getModuleCount();
-          const quiet = 4;
-          const cell = Math.max(4, Math.floor(264 / (modules + quiet * 2)));
-          const size = cell * (modules + quiet * 2);
-          canvas.width = size; canvas.height = size;
-          canvas.style.width = '220px'; canvas.style.height = '220px';
-          const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
-          ctx.fillStyle = '#000000';
-          for (let r = 0; r < modules; r++)
-            for (let c = 0; c < modules; c++)
-              if (qr.isDark(r, c))
-                ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+          box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+          if (!box.querySelector('svg')) throw new Error('QR não desenhou');
           qrErro.textContent = '';
+          logEvent('qr_desenhado', step, `${qr.getModuleCount()} modulos`);
+          /* rola até o QR ficar visível no feed (card com bumps é
+             alto; rolar para o fim escondia o QR acima da tela) */
+          requestAnimationFrame(() => box.scrollIntoView({ block: 'center' }));
           return true;
         } catch (err) {
           qrErro.textContent = 'Não foi possível desenhar o QR code. Use o Pix copia e cola abaixo.';
@@ -595,8 +607,7 @@ function createConversation(opts) {
           el.querySelector('.expires').textContent = 'Exemplo da prévia — nenhum pagamento real.';
           el.querySelector('.copy').disabled = true;
           el.querySelector('.paid').disabled = true;
-          drawQr(exemplo);
-          scroll();
+          await drawQr(exemplo);
           return finish();
         }
         e.target.disabled = true; e.target.textContent = 'Gerando seu Pix...';
@@ -619,8 +630,7 @@ function createConversation(opts) {
           e.target.hidden = true;
           el.querySelectorAll('.bump input').forEach(i => i.disabled = true);
           el.querySelector('textarea').value = code;
-          drawQr(code);
-          scroll();
+          await drawQr(code);
           logEvent('pix_gerado', step, data.gateway || '');
           let left = (step.expiresMin || 15) * 60;
           if (data.pix.expiration) {
